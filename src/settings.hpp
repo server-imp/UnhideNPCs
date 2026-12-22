@@ -302,11 +302,11 @@ inline void Settings::removeProfile(const std::string& name)
         return;
     }
 
-    for (const auto& child : _children)
+    for (size_t i = 0; i < _children.size(); ++i)
     {
-        if (child->name() == name)
+        if (_children[i]->name() == name)
         {
-            std::erase(_children, child);
+            _children.erase(_children.begin() + static_cast<ptrdiff_t>(i));
             needSave();
             break;
         }

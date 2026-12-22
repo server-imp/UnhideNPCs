@@ -173,17 +173,17 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
             continue;
         }
 
-        if (hotkey.ctrl && !ctrl)
+        if (hotkey.ctrl != ctrl)
         {
             continue;
         }
 
-        if (hotkey.shift && !shift)
+        if (hotkey.shift != shift)
         {
             continue;
         }
 
-        if (hotkey.alt && !alt)
+        if (hotkey.alt != alt)
         {
             continue;
         }

@@ -31,7 +31,6 @@ HANDLE unpc::hThread {};
 std::string unpc::proxyModuleName {};
 HMODULE     unpc::hProxyModule {};
 MumbleLink* unpc::mumbleLink {};
-int32_t*    unpc::loadingScreenActive {};
 
 uint32_t unpc::numPlayersVisible {};
 uint32_t unpc::numPlayersCulled {};
@@ -228,17 +227,7 @@ static bool initialize()
     }
     hook.emplace("Hook 1", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::hook));
 
-    auto pattern3 = Pattern("pattern3", re::pattern3)
-                        .callback(
-                            [&](Handle& ptr)
-                            {
-                                ptr                 = ptr.add(5);
-                                loadingScreenActive = ptr.add(6).add(ptr.add(2).deref<int32_t>()).to_ptr<int32_t*>();
-                                ptr                 = Handle(loadingScreenActive);
-                                LOG_DBG("Loading screen active: {}", ptr.formatted());
-                                return true;
-                            });
-    if (!pattern3.resolve(game, ptr))
+    if (!re::initializeViewContext(game))
     {
         return false;
     }
@@ -278,6 +267,8 @@ static bool initialize()
     }
     hook2.emplace("Hook 2", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::hook2));
 
+    re::initializeCameraUnregisterHook(game);
+
     if (!hook->enable())
     {
         LOG_ERR("Failed to enable hook");
@@ -316,7 +307,7 @@ void unpc::onHookTick()
         return;
     }
 
-    const bool loadingScreen = *loadingScreenActive;
+    const bool loadingScreen = re::isLoadingScreen();
     const bool uiVersion     = mumbleLink && mumbleLink->uiVersion == 2;
 
     if (loadingScreen || uiVersion)
@@ -786,6 +777,23 @@ void unpc::start()
     LOG_INFO("Started in {}ms", duration);
 }
 
+static bool waitForInFlight(const std::atomic_uint32_t& counter, const char* name)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (counter.load(std::memory_order_acquire) != 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    if (counter.load(std::memory_order_acquire) != 0)
+    {
+        LOG_WARN("Timed out waiting for {} hook to finish", name);
+        return false;
+    }
+
+    return true;
+}
+
 void unpc::stop()
 {
     LOG_INFO("Stopping");
@@ -794,9 +802,16 @@ void unpc::stop()
     ++re::forceInvalidate;
     stopping.store(true, std::memory_order_release);
 
-    while (re::forceInvalidate > 0)
+    const auto invalidationDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (re::forceInvalidate.load(std::memory_order_acquire) > 0
+           && std::chrono::steady_clock::now() < invalidationDeadline)
     {
-        ;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    if (re::forceInvalidate.exchange(0, std::memory_order_acq_rel) > 0)
+    {
+        LOG_WARN("Timed out waiting for character invalidation");
     }
 
     if (ui::d3dHook)
@@ -809,11 +824,7 @@ void unpc::stop()
         if (hook->enabled())
         {
             hook->disable();
-
-            while (re::hookInFlight.load(std::memory_order_acquire) != 0)
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            waitForInFlight(re::hookInFlight, "hook");
         }
     }
 
@@ -823,7 +834,11 @@ void unpc::stop()
         {
             hook2->disable();
         }
+
+        waitForInFlight(re::hook2InFlight, "hook2");
     }
+
+    re::shutdownCameraUnregisterHook();
 
     MH_Uninitialize();
 
@@ -833,7 +848,6 @@ void unpc::stop()
     }
 
     settings.reset();
-    logger.reset();
 
     if (mumbleLink && mode != EMode::Nexus)
     {
@@ -842,6 +856,9 @@ void unpc::stop()
     }
 
     util::closeHandle(hMutex);
+
+    LOG_INFO("Goodbye");
+    logger.reset();
 }
 
 void unpc::entrypoint()

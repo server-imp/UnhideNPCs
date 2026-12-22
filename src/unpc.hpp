@@ -41,7 +41,6 @@ namespace unpc
     extern HMODULE     hProxyModule;
 
     extern MumbleLink* mumbleLink;
-    extern int32_t*    loadingScreenActive;
 
     extern uint32_t numPlayersVisible;
     extern uint32_t numPlayersCulled;
