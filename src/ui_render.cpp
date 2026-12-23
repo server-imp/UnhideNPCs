@@ -783,13 +783,15 @@ void ui::renderOptions()
     ImGui::NewLine();
 
     bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {}, hideNameTagsPlayersChanged {},
-        hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {};
+        hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {},
+        hideNameTagsAltUnhideChanged {};
     bool hideNameTagsHiddenOnly  = profile.HideNameTagsHiddenOnly.get();
     bool hideNameTagsCombatOnly  = profile.HideNameTagsCombatOnly.get();
     bool hideNameTagsPlayers     = profile.HideNameTagsPlayers.get();
     bool hideNameTagsPlayerOwned = profile.HideNameTagsPlayerOwned.get();
     bool hideNameTagsStrangers   = profile.HideNameTagsStrangers.get();
     bool hideNameTagsNPCs        = profile.HideNameTagsNPCs.get();
+    bool hideNameTagsAltUnhide   = profile.HideNameTagsAltUnhide.get();
     if (checkboxGroup(
             "Nametags",
             "Hide nametags for the selected characters",
@@ -814,7 +816,11 @@ void ui::renderOptions()
                  profile.HideNameTagsStrangers.description().c_str(),
                  &hideNameTagsStrangers,
                  &hideNameTagsStrangersChanged                                                                             },
-                {       "NPCs", profile.HideNameTagsNPCs.description().c_str(), &hideNameTagsNPCs, &hideNameTagsNPCsChanged}
+                {       "NPCs", profile.HideNameTagsNPCs.description().c_str(), &hideNameTagsNPCs, &hideNameTagsNPCsChanged},
+                { "Alt Unhide",
+                 profile.HideNameTagsAltUnhide.description().c_str(),
+                 &hideNameTagsAltUnhide,
+                 &hideNameTagsAltUnhideChanged                                                                             }
     }))
     {
         if (hideNameTagsHiddenOnlyChanged)
@@ -840,6 +846,10 @@ void ui::renderOptions()
         if (hideNameTagsNPCsChanged)
         {
             profile.HideNameTagsNPCs.set(hideNameTagsNPCs);
+        }
+        if (hideNameTagsAltUnhideChanged)
+        {
+            profile.HideNameTagsAltUnhide.set(hideNameTagsAltUnhide);
         }
     }
 

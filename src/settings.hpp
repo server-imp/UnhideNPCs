@@ -136,6 +136,9 @@ public:
 
     S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.").onChanged(forceInvisibility);
 
+    S(bool, HideNameTagsAltUnhide, false, "Temporarily unhide nametags while holding Alt.")
+        .onChanged(forceInvisibility);
+
     S(bool, HidePlayerOwnedInCombat, false, "Hide player-owned characters when you are in combat")
         .onChanged(forceInvisibility);
 
