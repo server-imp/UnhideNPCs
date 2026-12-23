@@ -205,7 +205,13 @@ static bool initialize()
         LOG_ERR("Unable to find \"Gw2-64.exe\", using fallback module: \"{}\"", game.name());
     }
 
-    if (re::initializeGameBuildNumber(game))
+    const auto mumbleBuildId = mumbleLink ? mumbleLink->getContext().buildId : 0u;
+    if (mumbleBuildId != 0)
+    {
+        re::gameBuildNumber = mumbleBuildId;
+        LOG_INFO("Game build: {}", re::gameBuildNumber);
+    }
+    else if (re::initializeGameBuildNumber(game))
     {
         LOG_INFO("Game build: {}", re::gameBuildNumber);
     }
