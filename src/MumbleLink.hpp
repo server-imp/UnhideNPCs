@@ -2,7 +2,7 @@
 #define UNHIDENPCS_MUMBLELINK_HPP
 #pragma once
 #include "logger.hpp"
-#include "nlohmann/json.hpp"
+#include "nlohmann/json_fwd.hpp"
 #include "pch.hpp"
 #include "util.hpp"
 
@@ -116,31 +116,9 @@ struct MumbleLink
         return *reinterpret_cast<MumbleContext*>(&context);
     }
 
-    [[nodiscard]] nlohmann::json getIdentity() const
-    {
-        auto string = util::wstringToString(identity);
-        return nlohmann::json::parse(string);
-    }
+    [[nodiscard]] nlohmann::json getIdentity() const;
 
-    [[nodiscard]] float getFov() const
-    {
-        static auto cachedFov = 1.222f;
-        static u64  lastUpdate {};
-
-        if (GetTickCount64() - lastUpdate < 1000)
-        {
-            return cachedFov;
-        }
-
-        lastUpdate = GetTickCount64();
-        auto json  = getIdentity();
-        if (json.contains("fov") && json["fov"].is_number())
-        {
-            cachedFov = json["fov"].get<float>();
-        }
-
-        return cachedFov;
-    }
+    [[nodiscard]] float getFov() const;
 };
 
 #pragma pack(pop)

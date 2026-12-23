@@ -30,8 +30,8 @@ namespace unpc
 
     extern std::optional<logging::Logger> logger;
     extern std::optional<Settings>        settings;
-    extern std::optional<memory::Detour>  hook;
-    extern std::optional<memory::Detour>  hook2;
+    extern std::optional<memory::Detour>  lodManagerUpdateHook;
+    extern std::optional<memory::Detour>  worldToScreenHook;
     extern HotkeyManager                  hotkeyManager;
 
     extern HANDLE      hMutex;

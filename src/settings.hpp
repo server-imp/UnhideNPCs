@@ -60,9 +60,9 @@ public:
                 {
                     value = 0;
                 }
-                else if (value > 1000)
+                else if (value > 175)
                 {
-                    value = 1000;
+                    value = 175;
                 }
             });
 

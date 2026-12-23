@@ -1,7 +1,7 @@
 #ifndef UNHIDENPCS_HOTKEY_HPP
 #define UNHIDENPCS_HOTKEY_HPP
 
-#include "nlohmann/json.hpp"
+#include "nlohmann/json_fwd.hpp"
 
 struct Hotkey
 {
@@ -15,8 +15,6 @@ struct Hotkey
     bool active {};
 
     [[nodiscard]] std::string toString() const;
-
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE(Hotkey, vkCode, ctrl, shift, alt)
 };
 
 class HotkeyManager

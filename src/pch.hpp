@@ -7,14 +7,35 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
 #include <cstdint>
+#include <deque>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <shared_mutex>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <tuple>
 #include <unordered_map>
+#include <unordered_set>
+#include <variant>
 #include <vector>
 #include <windows.h>
+
+#include "ReClass.hpp"
 
 using i8  = int8_t;
 using i16 = int16_t;

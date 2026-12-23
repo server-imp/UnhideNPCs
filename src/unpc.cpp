@@ -1,6 +1,8 @@
 #include "unpc.hpp"
 #include <version.hpp>
 
+#include <MinHook.h>
+
 #include "hook.hpp"
 #include "hotkey.hpp"
 #include "integration/nexus.hpp"
@@ -18,8 +20,8 @@ std::atomic_bool               unpc::exit {};
 std::atomic_bool               unpc::stopping {};
 std::optional<logging::Logger> unpc::logger;
 std::optional<Settings>        unpc::settings;
-std::optional<Detour>          unpc::hook {};
-std::optional<Detour>          unpc::hook2 {};
+std::optional<Detour>          unpc::lodManagerUpdateHook {};
+std::optional<Detour>          unpc::worldToScreenHook {};
 
 HotkeyManager unpc::hotkeyManager("ArenaNet_Gr_Window_Class",
                                   std::filesystem::current_path() / "addons" / "UnhideNPCs" / "hotkeys.json");
@@ -206,26 +208,28 @@ static bool initialize()
     Handle  ptr {};
     RefData ref {};
 
-    auto pattern1 = Pattern("pattern1", re::pattern1)
-                        .callback(
-                            [&](const Handle& ptr)
-                            {
-                                re::vtableIndex = ptr.add(2).deref<uint32_t>() / 8;
-                                LOG_DBG("VTable Index: {}", re::vtableIndex);
-                                return true;
-                            });
+    auto setModelStateVtablePattern = Pattern("SetModelStateVtableCall", re::patternSetModelStateVtableCall)
+                                          .callback(
+                                              [&](const Handle& ptr)
+                                              {
+                                                  re::vtableIndex = ptr.add(2).deref<uint32_t>() / 8;
+                                                  LOG_DBG("VTable Index: {}", re::vtableIndex);
+                                                  return true;
+                                              });
 
-    if (!pattern1.resolve(game, ptr))
+    if (!setModelStateVtablePattern.resolve(game.textSections(), ptr))
     {
         return false;
     }
 
-    auto pattern2 = Pattern("pattern2", re::pattern2).add(10).relCall();
-    if (!pattern2.resolve(game, ptr))
+    auto lodManagerUpdatePattern =
+        Pattern("AvCharLodManagerUpdateCall", re::patternAvCharLodManagerUpdateCall).add(10).relCall();
+    if (!lodManagerUpdatePattern.resolve(game.textSections(), ptr))
     {
         return false;
     }
-    hook.emplace("Hook 1", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::hook));
+    lodManagerUpdateHook.emplace(
+        "LOD Manager Update Hook", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::lodManagerUpdateDetour));
 
     if (!re::initializeViewContext(game))
     {
@@ -233,51 +237,64 @@ static bool initialize()
     }
 
     std::vector<Handle> asserts {};
-    if (!findAsserts(
-            game, std::get<0>(re::pattern7_1), std::get<1>(re::pattern7_1), std::get<2>(re::pattern7_1), asserts)
-        && !findAsserts(
-            game, std::get<0>(re::pattern7_2), std::get<1>(re::pattern7_2), std::get<2>(re::pattern7_2), asserts))
+    if (!findAsserts(game,
+                     std::get<0>(re::patternContextCollectionAssertNAEU),
+                     std::get<1>(re::patternContextCollectionAssertNAEU),
+                     std::get<2>(re::patternContextCollectionAssertNAEU),
+                     asserts)
+        && !findAsserts(game,
+                        std::get<0>(re::patternContextCollectionAssertChina),
+                        std::get<1>(re::patternContextCollectionAssertChina),
+                        std::get<2>(re::patternContextCollectionAssertChina),
+                        asserts))
     {
-        LOG_ERR("Unable to find pattern 7");
+        LOG_ERR("Unable to find ContextCollection assert");
         return false;
     }
     re::gw2::getContextCollection =
         reinterpret_cast<re::gw2::GetContextCollectionFn>(asserts[0].sub(13).resolve_relative_call().raw());
 
-    if (!game.findStringReference(re::pattern5, ref))
+    if (!game.findStringReference(re::patternViewAdvanceAgentRenderString, ref))
     {
-        LOG_ERR("Unable to find pattern 5");
+        LOG_ERR("Unable to find ViewAdvanceAgentRender string reference");
         return false;
     }
     re::gw2::getAvContext =
         reinterpret_cast<re::gw2::GetAvContextFn>(ref.instruction().add(12).resolve_relative_call().raw());
 
-    if (!findAsserts(
-            game, std::get<0>(re::pattern8_1), std::get<1>(re::pattern8_1), std::get<2>(re::pattern8_1), asserts)
-        && !findAsserts(
-            game, std::get<0>(re::pattern8_2), std::get<1>(re::pattern8_2), std::get<2>(re::pattern8_2), asserts))
+    if (!findAsserts(game,
+                     std::get<0>(re::patternWvGameRendererScreenPointAssertNAEU),
+                     std::get<1>(re::patternWvGameRendererScreenPointAssertNAEU),
+                     std::get<2>(re::patternWvGameRendererScreenPointAssertNAEU),
+                     asserts)
+        && !findAsserts(game,
+                        std::get<0>(re::patternWvGameRendererScreenPointAssertChina),
+                        std::get<1>(re::patternWvGameRendererScreenPointAssertChina),
+                        std::get<2>(re::patternWvGameRendererScreenPointAssertChina),
+                        asserts))
     {
-        LOG_ERR("Unable to find pattern 8");
+        LOG_ERR("Unable to find WvGameRenderer screenPoint assert");
         return false;
     }
     if (!game.findFunctionStart(asserts[0], ptr))
     {
-        LOG_ERR("Unable to find pattern 8 [2]");
+        LOG_ERR("Unable to find WvGameRenderer screenPoint function start");
         return false;
     }
-    hook2.emplace("Hook 2", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::hook2));
+    worldToScreenHook.emplace(
+        "World To Screen Hook", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::worldToScreenDetour));
 
     re::initializeCameraUnregisterHook(game);
 
-    if (!hook->enable())
+    if (!lodManagerUpdateHook->enable())
     {
-        LOG_ERR("Failed to enable hook");
+        LOG_ERR("Failed to enable LOD manager update hook");
         return false;
     }
 
-    if (!hook2->enable())
+    if (!worldToScreenHook->enable())
     {
-        LOG_ERR("Failed to enable hook");
+        LOG_ERR("Failed to enable world to screen hook");
         return false;
     }
 
@@ -341,383 +358,11 @@ void unpc::onHookTick()
     }
 }
 
-const char* unpc::reason = "NONE";
-
-#ifndef BUILDING_ON_GITHUB
-#define REASON(text) unpc::reason = text
-#else
-#define REASON(text)
-#endif
-
-bool unpc::shouldHide(const re::CharacterEntry& c, const bool instanced)
-{
-    if (!settings)
-    {
-        return false;
-    }
-
-    REASON(nullptr);
-
-    const auto& profile = settings->profile();
-
-    if (!c.isOnScreen && profile.HideOffScreen.get())
-    {
-        REASON("HideOffScreen");
-        return true;
-    }
-
-    if (c.isTarget && profile.AlwaysShowTarget.get())
-    {
-        REASON("AlwaysShowTarget");
-        return false;
-    }
-
-    if (profile.MaximumDistance.get() > 0 && c.distance >= profile.MaximumDistance.get())
-    {
-        REASON("MaximumDistance");
-        return true;
-    }
-
-    if (c.isPlayer)
-    {
-        const auto maxVisible = profile.MaxPlayersVisible.get();
-        if (maxVisible > 0 && numPlayersVisible >= static_cast<uint32_t>(maxVisible))
-        {
-            REASON("MaxPlayersVisible");
-            return true;
-        }
-
-        if (profile.HidePlayers.get())
-        {
-            REASON("HidePlayers");
-            return true;
-        }
-
-        if (profile.HideNonFriends.get() && !c.isFriend)
-        {
-            REASON("HideNonFriends");
-            return true;
-        }
-
-        if (profile.HideBlockedPlayers.get() && c.isBlocked)
-        {
-            REASON("HideBlockedPlayers");
-            return true;
-        }
-
-        if (profile.HideNonGuildMembers.get() && !(c.isActiveGuildMember || c.isGuildMember))
-        {
-            REASON("HideNonGuildMembers");
-            return true;
-        }
-
-        const bool groupMember = c.isPartyMember || c.isSquadMember;
-        if (profile.HideNonGroupMembers.get() && !groupMember)
-        {
-            REASON("HideNonGroupMembers");
-            return true;
-        }
-
-        if (profile.HideStrangers.get() && !c.isFriend && !c.isPartyMember && !c.isSquadMember
-            && !c.isActiveGuildMember)
-        {
-            REASON("HideStrangers");
-            return true;
-        }
-
-        if (profile.HidePlayersInCombat.get() && mumbleLink && mumbleLink->getContext().isInCombat())
-        {
-            REASON("HidePlayersInCombat");
-            return true;
-        }
-
-        return false;
-    }
-
-    if (c.isPlayerOwned)
-    {
-        const auto maxVisible = profile.MaxPlayerOwnedVisible.get();
-        if (maxVisible > 0 && numPlayerOwnedVisible >= static_cast<uint32_t>(maxVisible))
-        {
-            REASON("MaxPlayerOwnedVisible");
-            return true;
-        }
-
-        if (profile.HideOwnedInstances.get() && instanced && !c.isOwnerLocalPlayer)
-        {
-            REASON("HideOwnedInstances");
-            return true;
-        }
-
-        if (c.isOwnerLocalPlayer && profile.HidePlayerOwnedSelf.get())
-        {
-            REASON("HidePlayerOwnedSelf");
-            return true;
-        }
-
-        if (profile.HidePlayerOwned.get() && !c.isOwnerLocalPlayer)
-        {
-            REASON("HidePlayerOwned");
-            return true;
-        }
-
-        if (profile.HideNonFriendsOwned.get() && !c.isFriend)
-        {
-            REASON("HideNonFriendsOwned");
-            return true;
-        }
-
-        if (profile.HideBlockedPlayersOwned.get() && c.isBlocked)
-        {
-            REASON("HideBlockedPlayersOwned");
-            return true;
-        }
-
-        if (profile.HideNonGuildMembersOwned.get() && !(c.isActiveGuildMember || c.isGuildMember))
-        {
-            REASON("HideNonGuildMembersOwned");
-            return true;
-        }
-
-        const bool groupMember = c.isPartyMember || c.isSquadMember;
-        if (profile.HideNonGroupMembersOwned.get() && !groupMember)
-        {
-            REASON("HideNonGroupMembersOwned");
-            return true;
-        }
-
-        if (profile.HideStrangersOwned.get() && !c.isOwnerLocalPlayer && !c.isFriend && !c.isPartyMember
-            && !c.isSquadMember && !c.isActiveGuildMember)
-        {
-            REASON("HideStrangersOwned");
-            return true;
-        }
-
-        if (!c.isOwnerLocalPlayer && profile.HidePlayerOwnedInCombat.get() && mumbleLink
-            && mumbleLink->getContext().isInCombat())
-        {
-            REASON("HidePlayerOwnedInCombat");
-            return true;
-        }
-
-        return false;
-    }
-
-    const auto maxVisible = profile.MaxNpcs.get();
-    if (maxVisible > 0 && numNPCVisible >= static_cast<uint32_t>(maxVisible))
-    {
-        REASON("MaxNpcs");
-        return true;
-    }
-
-    return false;
-}
-
-bool unpc::shouldShow(const re::CharacterEntry& c, const bool instanced)
-{
-    if (!settings)
-    {
-        return false;
-    }
-
-    REASON(nullptr);
-
-    const auto& profile = settings->profile();
-    if (!c.isOnScreen && profile.HideOffScreen.get())
-    {
-        REASON("HideOffScreen");
-        return false;
-    }
-
-    if (c.isTarget && profile.AlwaysShowTarget.get())
-    {
-        REASON("AlwaysShowTarget");
-        return true;
-    }
-
-    if (profile.MaximumDistance.get() > 0 && c.distance >= profile.MaximumDistance.get())
-    {
-        REASON("MaximumDistance");
-        return false;
-    }
-
-    if (c.isPlayer)
-    {
-        if (!profile.UnhidePlayers.get())
-        {
-            REASON("UnhidePlayers");
-            return false;
-        }
-
-        const auto maxVisible = profile.MaxPlayersVisible.get();
-        if (maxVisible > 0 && numPlayersVisible >= static_cast<uint32_t>(maxVisible))
-        {
-            REASON("MaxPlayersVisible");
-            return false;
-        }
-
-        if (profile.HidePlayers.get())
-        {
-            REASON("HidePlayers");
-            return false;
-        }
-
-        if (profile.HideNonFriends.get() && !c.isFriend)
-        {
-            REASON("HideNonFriends");
-            return false;
-        }
-
-        if (profile.HideBlockedPlayers.get() && c.isBlocked)
-        {
-            REASON("HideBlockedPlayers");
-            return false;
-        }
-
-        if (profile.HideNonGuildMembers.get() && !(c.isActiveGuildMember || c.isGuildMember))
-        {
-            REASON("HideNonGuildMembers");
-            return false;
-        }
-
-        const bool groupMember = c.isPartyMember || c.isSquadMember;
-        if (profile.HideNonGroupMembers.get() && !groupMember)
-        {
-            REASON("HideNonGroupMembers");
-            return false;
-        }
-
-        if (profile.HideStrangers.get()
-            && (!c.isFriend && !c.isPartyMember && !c.isSquadMember && !c.isActiveGuildMember))
-        {
-            REASON("HideStrangers");
-            return false;
-        }
-
-        if (profile.HidePlayersInCombat.get() && mumbleLink && mumbleLink->getContext().isInCombat())
-        {
-            REASON("HidePlayersInCombat");
-            return false;
-        }
-
-        return true;
-    }
-
-    if (c.isPlayerOwned)
-    {
-        if (!profile.PlayerOwned.get())
-        {
-            REASON("PlayerOwned");
-            return false;
-        }
-
-        const auto maxVisible = profile.MaxPlayerOwnedVisible.get();
-        if (maxVisible > 0 && numPlayerOwnedVisible >= static_cast<uint32_t>(maxVisible))
-        {
-            REASON("MaxPlayerOwnedVisible");
-            return false;
-        }
-
-        if (profile.HideOwnedInstances.get() && instanced && !c.isOwnerLocalPlayer)
-        {
-            REASON("HideOwnedInstances");
-            return false;
-        }
-
-        if (profile.HidePlayerOwnedSelf.get() && c.isOwnerLocalPlayer)
-        {
-            REASON("HidePlayerOwnedSelf");
-            return false;
-        }
-
-        if (profile.HidePlayerOwned.get() && !c.isOwnerLocalPlayer)
-        {
-            REASON("HidePlayerOwned");
-            return false;
-        }
-
-        if (profile.HideNonFriendsOwned.get() && !c.isFriend)
-        {
-            REASON("HideNonFriendsOwned");
-            return false;
-        }
-
-        if (profile.HideBlockedPlayersOwned.get() && c.isBlocked)
-        {
-            REASON("HideBlockedPlayersOwned");
-            return false;
-        }
-
-        if (profile.HideNonGuildMembersOwned.get() && !(c.isActiveGuildMember || c.isGuildMember))
-        {
-            REASON("HideNonGuildMembersOwned");
-            return false;
-        }
-
-        const bool groupMember = c.isPartyMember || c.isSquadMember;
-        if (profile.HideNonGroupMembersOwned.get() && !groupMember)
-        {
-            REASON("HideNonGroupMembersOwned");
-            return false;
-        }
-
-        if (profile.HideStrangersOwned.get() && !c.isOwnerLocalPlayer && !c.isFriend && !c.isPartyMember
-            && !c.isSquadMember && !c.isActiveGuildMember)
-        {
-            REASON("HideStrangersOwned");
-            return false;
-        }
-
-        if (!c.isOwnerLocalPlayer && profile.HidePlayerOwnedInCombat.get() && mumbleLink
-            && mumbleLink->getContext().isInCombat())
-        {
-            REASON("HidePlayerOwnedInCombat");
-            return false;
-        }
-
-        return true;
-    }
-
-    if (!profile.UnhideNPCs.get())
-    {
-        REASON("UnhideNPCs");
-        return false;
-    }
-
-    const auto maxVisible = profile.MaxNpcs.get();
-    if (maxVisible > 0 && numNPCVisible >= static_cast<uint32_t>(maxVisible))
-    {
-        REASON("MaxNpcs");
-        return false;
-    }
-
-    if (c.rank < profile.MinimumRank.get())
-    {
-        REASON("MinimumRank");
-        return false;
-    }
-
-    if (profile.Attackable.get() == 1 && !c.isAttackable)
-    {
-        REASON("Attackable");
-        return false;
-    }
-    if (profile.Attackable.get() == 2 && c.isAttackable)
-    {
-        REASON("Attackable");
-        return false;
-    }
-
-    return true;
-}
-
-#undef REASON
-
 void unpc::start()
 {
     const auto start = std::chrono::high_resolution_clock::now();
 
-    if (settings && logger && hook)
+    if (settings && logger && lodManagerUpdateHook)
     {
         return;
     }
@@ -819,23 +464,23 @@ void unpc::stop()
         ui::d3dHook.reset();
     }
 
-    if (hook)
+    if (lodManagerUpdateHook)
     {
-        if (hook->enabled())
+        if (lodManagerUpdateHook->enabled())
         {
-            hook->disable();
-            waitForInFlight(re::hookInFlight, "hook");
+            lodManagerUpdateHook->disable();
+            waitForInFlight(re::lodManagerUpdateHookInFlight, "LOD manager update");
         }
     }
 
-    if (hook2)
+    if (worldToScreenHook)
     {
-        if (hook2->enabled())
+        if (worldToScreenHook->enabled())
         {
-            hook2->disable();
+            worldToScreenHook->disable();
         }
 
-        waitForInFlight(re::hook2InFlight, "hook2");
+        waitForInFlight(re::worldToScreenHookInFlight, "world to screen");
     }
 
     re::shutdownCameraUnregisterHook();

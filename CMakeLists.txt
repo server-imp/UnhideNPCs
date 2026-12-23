@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.31)
 set(PROJECT_NAME "UnhideNPCs")
 project(${PROJECT_NAME} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 string(TIMESTAMP UNPC_VER_YEAR "%Y" UTC)
 string(TIMESTAMP UNPC_VER_MONTH "%m" UTC)
@@ -27,9 +29,21 @@ else ()
 endif ()
 message(STATUS "Building on GitHub Actions: ${BUILDING_ON_GITHUB}")
 
-include(FetchContent)
+# Only GitHub release builds need both the proxy/nexus DLL and the ArcDPS DLL.
+# Local development builds only the default UnhideNPCs target unless explicitly enabled.
+if (BUILDING_ON_GITHUB)
+    set(UNPC_BUILD_ARCDPS ON)
+else ()
+    option(UNPC_BUILD_ARCDPS "Build the ArcDPS variant as well" OFF)
+endif ()
+message(STATUS "Building ArcDPS variant: ${UNPC_BUILD_ARCDPS}")
 
-# If compiled on GitHub Actions, fetch UnhideNPCs-RE
+option(UNPC_ENABLE_LTO "Enable MSVC link-time optimization (/GL /LTCG)" ${BUILDING_ON_GITHUB})
+
+include(FetchContent)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "" FORCE)
+
+# If compiled on GitHub Actions, fetch UnhideNPCs-RE and fw
 if (BUILDING_ON_GITHUB)
     FetchContent_Declare(
             UnhideNPCs_RE
@@ -45,21 +59,21 @@ if (BUILDING_ON_GITHUB)
             GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(fw)
+    set(UNPC_RE_SOURCE_DIR "${UnhideNPCs_RE_SOURCE_DIR}")
 else ()
+    set(UNPC_RE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../UnhideNPCs-RE")
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../fw ${CMAKE_BINARY_DIR}/_deps/fw-build)
 endif ()
 
 FetchContent_Declare(
         imgui_1800
-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG "58075c4414b985b352d10718b02a8c43f25efd7c" # v1.80
-        GIT_SHALLOW TRUE
+        URL "https://github.com/ocornut/imgui/archive/58075c4414b985b352d10718b02a8c43f25efd7c.tar.gz" # v1.80
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         PATCH_COMMAND git apply --ignore-whitespace "${CMAKE_SOURCE_DIR}/patches/imgui-xinput-lowercase.patch"
 )
 FetchContent_MakeAvailable(imgui_1800)
 add_library(imgui_1800 STATIC
         ${imgui_1800_SOURCE_DIR}/imgui.cpp
-        ${imgui_1800_SOURCE_DIR}/imgui_demo.cpp
         ${imgui_1800_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_1800_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_1800_SOURCE_DIR}/imgui_widgets.cpp
@@ -69,42 +83,98 @@ add_library(imgui_1800 STATIC
 target_include_directories(imgui_1800 PUBLIC ${imgui_1800_SOURCE_DIR})
 target_compile_definitions(imgui_1800 PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
-FetchContent_Declare(
-        imgui_19270
-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG "dac07199cfd761113d966eb8ad739254e10df2fe" # v1.92.7
-        GIT_SHALLOW TRUE
-        #PATCH_COMMAND git apply --ignore-whitespace "${CMAKE_SOURCE_DIR}/patches/imgui-xinput-lowercase.patch"
-)
-FetchContent_MakeAvailable(imgui_19270)
-add_library(imgui_19270 STATIC
-        ${imgui_19270_SOURCE_DIR}/imgui.cpp
-        ${imgui_19270_SOURCE_DIR}/imgui_demo.cpp
-        ${imgui_19270_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_19270_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_19270_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_19270_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
-        ${imgui_19270_SOURCE_DIR}/backends/imgui_impl_win32.cpp
-)
-target_include_directories(imgui_19270 PUBLIC ${imgui_19270_SOURCE_DIR})
-target_compile_definitions(imgui_19270 PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+if (UNPC_BUILD_ARCDPS)
+    FetchContent_Declare(
+            imgui_19270
+            URL "https://github.com/ocornut/imgui/archive/dac07199cfd761113d966eb8ad739254e10df2fe.tar.gz" # v1.92.7
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            #PATCH_COMMAND git apply --ignore-whitespace "${CMAKE_SOURCE_DIR}/patches/imgui-xinput-lowercase.patch"
+    )
+    FetchContent_MakeAvailable(imgui_19270)
+    add_library(imgui_19270 STATIC
+            ${imgui_19270_SOURCE_DIR}/imgui.cpp
+            ${imgui_19270_SOURCE_DIR}/imgui_draw.cpp
+            ${imgui_19270_SOURCE_DIR}/imgui_tables.cpp
+            ${imgui_19270_SOURCE_DIR}/imgui_widgets.cpp
+            ${imgui_19270_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+            ${imgui_19270_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    )
+    target_include_directories(imgui_19270 PUBLIC ${imgui_19270_SOURCE_DIR})
+    target_compile_definitions(imgui_19270 PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+endif ()
 
 FetchContent_Declare(
         Nexus
-        GIT_REPOSITORY "https://github.com/RaidcoreGG/RCGG-lib-nexus-api.git"
-        GIT_TAG "v6.1"
-        GIT_SHALLOW TRUE
+        URL "https://github.com/RaidcoreGG/RCGG-lib-nexus-api/archive/refs/tags/v6.1.tar.gz"
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(Nexus)
 
-file(GLOB_RECURSE PROJECT_SOURCES
-        "src/**.cpp"
+function(apply_unpc_compile_options TARGET_NAME)
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${TARGET_NAME} PRIVATE
+                -ffunction-sections
+                -fdata-sections
+                -fno-strict-aliasing
+        )
+    endif ()
+
+    if (MSVC)
+        target_compile_options(${TARGET_NAME} PRIVATE
+                /O2
+                /Ob2
+                /Oi
+                /Ot
+                /Gw
+                /Gy
+                /Zi
+        )
+
+        if (UNPC_ENABLE_LTO)
+            target_compile_options(${TARGET_NAME} PRIVATE /GL)
+        endif ()
+    endif ()
+endfunction()
+
+set(UNPC_COMMON_SOURCES
+        src/dllmain.cpp
+        src/unpc.cpp
+        src/unpc_visibility.cpp
+        src/hotkey_storage.cpp
+        src/MumbleLink.cpp
+        ${UNPC_RE_SOURCE_DIR}/src/gw2.cpp
+        ${UNPC_RE_SOURCE_DIR}/src/hook.cpp
 )
+
+set(UNPC_IMGUI_SOURCES
+        src/hotkey.cpp
+        src/integration/arcdps.cpp
+        src/integration/nexus.cpp
+        src/ui.cpp
+        src/ui_render.cpp
+        ${UNPC_RE_SOURCE_DIR}/src/debug.cpp
+)
+
+if (UNPC_BUILD_ARCDPS)
+    add_library(unpc_common OBJECT ${UNPC_COMMON_SOURCES})
+    target_include_directories(unpc_common PRIVATE
+            src
+            ${UNPC_RE_SOURCE_DIR}/src
+            ${nexus_SOURCE_DIR}
+            ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    target_link_libraries(unpc_common PRIVATE fw)
+    target_precompile_headers(unpc_common PRIVATE src/pch.hpp)
+    apply_unpc_compile_options(unpc_common)
+    set(UNPC_SINGLE_TARGET_COMMON_SOURCES "")
+else ()
+    set(UNPC_SINGLE_TARGET_COMMON_SOURCES ${UNPC_COMMON_SOURCES})
+endif ()
 
 function(add_unhidenpcs_dll TARGET_NAME IMGUI_TARGET OUTPUT_NAME)
     add_library(${TARGET_NAME} SHARED
-            src/dllmain.cpp
-            ${PROJECT_SOURCES}
+            ${UNPC_IMGUI_SOURCES}
+            ${UNPC_SINGLE_TARGET_COMMON_SOURCES}
             ${CMAKE_CURRENT_BINARY_DIR}/version.rc
     )
 
@@ -112,17 +182,9 @@ function(add_unhidenpcs_dll TARGET_NAME IMGUI_TARGET OUTPUT_NAME)
         target_compile_definitions(${TARGET_NAME} PRIVATE UNPC_IMGUI_VERSION=${UNPC_IMGUI_VERSION})
     endif ()
 
-    target_compile_options(${TARGET_NAME} PRIVATE
-            -O2
-    )
+    apply_unpc_compile_options(${TARGET_NAME})
 
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(${TARGET_NAME} PRIVATE
-                -ffunction-sections
-                -fdata-sections
-                -fno-strict-aliasing
-        )
-
         target_link_options(${TARGET_NAME} PRIVATE
                 -static
                 -static-libgcc
@@ -135,23 +197,15 @@ function(add_unhidenpcs_dll TARGET_NAME IMGUI_TARGET OUTPUT_NAME)
     endif ()
 
     if (MSVC)
-        target_compile_options(${TARGET_NAME} PRIVATE
-                /O2
-                /Ob2
-                /Oi
-                /Ot
-                /GL
-                /Gw
-                /Gy
-                /Zi
-        )
-
         target_link_options(${TARGET_NAME} PRIVATE
-                /LTCG
                 /OPT:REF
                 /OPT:ICF
                 /DEBUG
         )
+
+        if (UNPC_ENABLE_LTO)
+            target_link_options(${TARGET_NAME} PRIVATE /LTCG)
+        endif ()
     endif ()
 
     set_target_properties(${TARGET_NAME} PROPERTIES
@@ -160,34 +214,23 @@ function(add_unhidenpcs_dll TARGET_NAME IMGUI_TARGET OUTPUT_NAME)
             SUFFIX ".dll"
     )
 
-    if (BUILDING_ON_GITHUB)
-        target_include_directories(${TARGET_NAME} PRIVATE
-                ${UnhideNPCs_RE_SOURCE_DIR}/src
-                ${fw_SOURCE_DIR}/include
-        )
-        file(GLOB SRC_RE "${UnhideNPCs_RE_SOURCE_DIR}/src/*.cpp")
-    else ()
-        target_include_directories(${TARGET_NAME} PRIVATE
-                ${CMAKE_CURRENT_SOURCE_DIR}/../UnhideNPCs-RE/src
-        )
-        file(GLOB SRC_RE "${CMAKE_CURRENT_SOURCE_DIR}/../UnhideNPCs-RE/src/*.cpp")
-    endif ()
-
-    target_sources(${TARGET_NAME} PRIVATE ${SRC_RE})
-
-    target_precompile_headers(${TARGET_NAME} PRIVATE src/pch.hpp)
-
     target_include_directories(${TARGET_NAME} PRIVATE
             src
+            ${UNPC_RE_SOURCE_DIR}/src
             ${nexus_SOURCE_DIR}
             ${CMAKE_CURRENT_BINARY_DIR}
-            ${fw_SOURCE_DIR}/include
     )
+
+    target_precompile_headers(${TARGET_NAME} PRIVATE src/pch_imgui.hpp)
 
     target_link_libraries(${TARGET_NAME} PRIVATE
             ${IMGUI_TARGET}
             fw
     )
+
+    if (UNPC_BUILD_ARCDPS)
+        target_link_libraries(${TARGET_NAME} PRIVATE unpc_common)
+    endif ()
 
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
@@ -205,9 +248,11 @@ add_unhidenpcs_dll(
         UnhideNPCs
 )
 
-set(UNPC_IMGUI_VERSION 19270)
-add_unhidenpcs_dll(
-        UnhideNPCs_ArcDps
-        imgui_19270
-        UnhideNPCs_ArcDps
-)
+if (UNPC_BUILD_ARCDPS)
+    set(UNPC_IMGUI_VERSION 19270)
+    add_unhidenpcs_dll(
+            UnhideNPCs_ArcDps
+            imgui_19270
+            UnhideNPCs_ArcDps
+    )
+endif ()
