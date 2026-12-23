@@ -29,9 +29,9 @@ This add-on includes an in-game configuration interface.
 
 > **Note:** You can CTRL+Click the sliders if you prefer typing the numbers.
 >
-> The images below may or may not show an older version of the plugin
+> The image below may or may not show an older version of the plugin
 
-<img src="https://github.com/user-attachments/assets/e8013d39-b235-4b42-b6af-809ffa2ddedb" width="33%" alt="Screenshot of in-game UI of UnhideNPCs">
+<img width="33%" src="https://github.com/user-attachments/assets/97149a03-7e73-4904-92a4-8e85afa4108d" />
 
 ## Installation
 
