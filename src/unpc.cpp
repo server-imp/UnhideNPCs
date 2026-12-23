@@ -205,21 +205,6 @@ static bool initialize()
         LOG_ERR("Unable to find \"Gw2-64.exe\", using fallback module: \"{}\"", game.name());
     }
 
-    const auto mumbleBuildId = mumbleLink ? mumbleLink->getContext().buildId : 0u;
-    if (mumbleBuildId != 0)
-    {
-        re::gameBuildNumber = mumbleBuildId;
-        LOG_INFO("Game build: {}", re::gameBuildNumber);
-    }
-    else if (re::initializeGameBuildNumber(game))
-    {
-        LOG_INFO("Game build: {}", re::gameBuildNumber);
-    }
-    else
-    {
-        LOG_WARN("Unable to resolve game build number");
-    }
-
     Handle  ptr {};
     RefData ref {};
 
@@ -330,6 +315,16 @@ void unpc::onHookTick()
     if (!settings || !settings->loaded())
     {
         return;
+    }
+
+    static std::atomic<uint32_t> loggedGameBuild {};
+    if (mumbleLink)
+    {
+        const auto buildId = mumbleLink->getContext().buildId;
+        if (buildId != 0 && loggedGameBuild.exchange(buildId, std::memory_order_acq_rel) != buildId)
+        {
+            LOG_INFO("Game build: {}", buildId);
+        }
     }
 
     hotkeyManager.update();
