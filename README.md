@@ -5,9 +5,21 @@ UnhideNPCs keeps them visible.
 
 Using this, you could even put `Character Model Limit` to `Lowest` and still see all enemies/bosses/NPCs!
 
+It also includes optional filters for hiding players, player-owned characters, and nametags.
+
+## Features
+
+- Keep NPCs, players, and player-owned characters (pets, clones, minis, etc.) visible even when the game would cull them.
+- Always show your current target.
+- Filter unhidden NPCs by rank, attackable state, and distance.
+- Hide players and player-owned characters by relationship (blocked, party/squad, guild, friends, strangers), combat state, instance state, or off-screen status.
+- Hide nametags, with an option to temporarily reveal them while holding `Alt`.
+- Limit visible characters by per-category counts.
+- Per-profile configuration and configurable hotkeys saved between sessions.
+
 ## Notes
 
-UnhideNPCs does nothing while in PvP or WvW.
+All functionality is disabled in competitive modes (PvP and WvW).
 
 Tested on Windows 11 25H2 and Fedora Linux 43 (GE-Proton10-30).
 
@@ -24,6 +36,8 @@ This add-on includes an in-game configuration interface.
 ## Installation
 
 There are four different ways to use UnhideNPCs; only follow one of them.
+
+`UnhideNPCs.dll` is the general-purpose build for Nexus, DLL proxy, and manual injection. `UnhideNPCs_ArcDps.dll` is the ArcDPS plugin build.
 
 ### 1) Nexus (recommended)
 
