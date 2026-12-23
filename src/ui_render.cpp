@@ -780,6 +780,68 @@ void ui::renderOptions()
             profile.HidePlayerOwnedInCombat.set(hidePlayerOwnedInCombat);
         }
     }
+    ImGui::NewLine();
+
+    bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {}, hideNameTagsPlayersChanged {},
+        hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {};
+    bool hideNameTagsHiddenOnly  = profile.HideNameTagsHiddenOnly.get();
+    bool hideNameTagsCombatOnly  = profile.HideNameTagsCombatOnly.get();
+    bool hideNameTagsPlayers     = profile.HideNameTagsPlayers.get();
+    bool hideNameTagsPlayerOwned = profile.HideNameTagsPlayerOwned.get();
+    bool hideNameTagsStrangers   = profile.HideNameTagsStrangers.get();
+    bool hideNameTagsNPCs        = profile.HideNameTagsNPCs.get();
+    if (checkboxGroup(
+            "Nametags",
+            "Hide nametags for the selected characters",
+            std::vector<CheckboxGroupEntry> {
+                {"Hidden Only",
+                 profile.HideNameTagsHiddenOnly.description().c_str(),
+                 &hideNameTagsHiddenOnly,
+                 &hideNameTagsHiddenOnlyChanged                                                                            },
+                {"Combat Only",
+                 profile.HideNameTagsCombatOnly.description().c_str(),
+                 &hideNameTagsCombatOnly,
+                 &hideNameTagsCombatOnlyChanged                                                                            },
+                {    "Players",
+                 profile.HideNameTagsPlayers.description().c_str(),
+                 &hideNameTagsPlayers,
+                 &hideNameTagsPlayersChanged                                                                               },
+                {      "Owned",
+                 profile.HideNameTagsPlayerOwned.description().c_str(),
+                 &hideNameTagsPlayerOwned,
+                 &hideNameTagsPlayerOwnedChanged                                                                           },
+                {  "Strangers",
+                 profile.HideNameTagsStrangers.description().c_str(),
+                 &hideNameTagsStrangers,
+                 &hideNameTagsStrangersChanged                                                                             },
+                {       "NPCs", profile.HideNameTagsNPCs.description().c_str(), &hideNameTagsNPCs, &hideNameTagsNPCsChanged}
+    }))
+    {
+        if (hideNameTagsHiddenOnlyChanged)
+        {
+            profile.HideNameTagsHiddenOnly.set(hideNameTagsHiddenOnly);
+        }
+        if (hideNameTagsCombatOnlyChanged)
+        {
+            profile.HideNameTagsCombatOnly.set(hideNameTagsCombatOnly);
+        }
+        if (hideNameTagsPlayersChanged)
+        {
+            profile.HideNameTagsPlayers.set(hideNameTagsPlayers);
+        }
+        if (hideNameTagsPlayerOwnedChanged)
+        {
+            profile.HideNameTagsPlayerOwned.set(hideNameTagsPlayerOwned);
+        }
+        if (hideNameTagsStrangersChanged)
+        {
+            profile.HideNameTagsStrangers.set(hideNameTagsStrangers);
+        }
+        if (hideNameTagsNPCsChanged)
+        {
+            profile.HideNameTagsNPCs.set(hideNameTagsNPCs);
+        }
+    }
 
     ImGui::NewLine();
     int32_t maxPlayersVisible = profile.MaxPlayersVisible.get();

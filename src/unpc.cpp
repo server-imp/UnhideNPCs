@@ -285,6 +285,7 @@ static bool initialize()
         "World To Screen Hook", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::worldToScreenDetour));
 
     re::initializeCameraUnregisterHook(game);
+    re::initializeNameTagHook(game);
 
     if (!lodManagerUpdateHook->enable())
     {
@@ -484,6 +485,7 @@ void unpc::stop()
     }
 
     re::shutdownCameraUnregisterHook();
+    re::shutdownNameTagHook();
 
     MH_Uninitialize();
 

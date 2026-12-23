@@ -118,6 +118,24 @@ public:
 
     S(bool, HideOffScreen, true, "Hide any off-screen characters").onChanged(forceInvisibility);
 
+    S(bool, HideNameTagsHiddenOnly, true, "Only hide nametags of characters whose models are already hidden.")
+        .onChanged(forceInvisibility);
+
+    S(bool, HideNameTagsCombatOnly, false, "Only hide nametags while you are in combat.").onChanged(forceInvisibility);
+
+    S(bool, HideNameTagsPlayers, false, "Hide nametags for players.").onChanged(forceInvisibility);
+
+    S(bool, HideNameTagsPlayerOwned, false, "Hide nametags for player-owned characters.").onChanged(forceInvisibility);
+
+    S(bool,
+      HideNameTagsStrangers,
+      false,
+      "Hide nametags for players and player-owned characters of strangers (not friends, active guild, party, "
+      "or squad).")
+        .onChanged(forceInvisibility);
+
+    S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.").onChanged(forceInvisibility);
+
     S(bool, HidePlayerOwnedInCombat, false, "Hide player-owned characters when you are in combat")
         .onChanged(forceInvisibility);
 
