@@ -54,7 +54,7 @@ public:
     void                  registerCallback(const std::function<void(const std::string&)>& callback);
     void                  update();
     void                  renderHotkey(const std::string& id, Hotkey& hotkey);
-    void                  renderHotkeys();
+    void                  renderHotkeys(float height = 150.0f);
     void                  stopCapturing(bool clearHotkey = false);
     [[nodiscard]] bool    isCapturing() const;
     [[nodiscard]] Hotkey* getHotkey(const std::string& id);

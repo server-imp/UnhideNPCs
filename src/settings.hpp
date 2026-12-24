@@ -11,6 +11,21 @@ inline void forceInvisibility([[maybe_unused]] fw::SettingRefVariant& setting)
     ++re::forceInvisibility;
 }
 
+#ifdef BUILDING_ON_GITHUB
+inline constexpr int32_t kSettingsTabCount = 5; // Characters, Limits, Nametags, Misc, Hotkeys
+#else
+inline constexpr int32_t kSettingsTabCount = 6; // + Developer
+#endif
+
+// Custom character priority ranks are kept in the 0..5 range (6 categories, 0 = highest).
+inline void clampPriorityRank(std::atomic<int32_t>& value)
+{
+    if (value < 0 || value > 5)
+    {
+        value = 5;
+    }
+}
+
 class SettingsProfile : public fw::Settings
 {
 protected:
@@ -118,26 +133,39 @@ public:
 
     S(bool, HideOffScreen, true, "Hide any off-screen characters").onChanged(forceInvisibility);
 
-    S(bool, HideNameTagsHiddenOnly, true, "Only hide nametags of characters whose models are already hidden.")
-        .onChanged(forceInvisibility);
+    // Nametag hiding settings intentionally do not trigger forceInvisibility: the nametag hook
+    // re-evaluates every tick, so changes take effect immediately without hiding models.
+    S(bool, HideNameTagsHiddenOnly, true, "Only hide nametags of characters whose models are already hidden.");
 
-    S(bool, HideNameTagsCombatOnly, false, "Only hide nametags while you are in combat.").onChanged(forceInvisibility);
+    S(bool, HideNameTagsCombatOnly, false, "Only hide nametags while you are in combat.");
 
-    S(bool, HideNameTagsPlayers, false, "Hide nametags for players.").onChanged(forceInvisibility);
+    S(bool, HideNameTagsPlayers, false, "Hide nametags for players.");
 
-    S(bool, HideNameTagsPlayerOwned, false, "Hide nametags for player-owned characters.").onChanged(forceInvisibility);
+    S(bool, HideNameTagsPlayerOwned, false, "Hide nametags for player-owned characters.");
 
     S(bool,
       HideNameTagsStrangers,
       false,
       "Hide nametags for players and player-owned characters of strangers (not friends, active guild, party, "
-      "or squad).")
-        .onChanged(forceInvisibility);
+      "or squad).");
 
-    S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.").onChanged(forceInvisibility);
+    S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.");
 
-    S(bool, HideNameTagsAltUnhide, false, "Temporarily unhide nametags while holding Alt.")
-        .onChanged(forceInvisibility);
+    S(bool, HideNameTagsAltUnhide, false, "Temporarily unhide nametags while holding Alt.");
+
+    S(int32_t, MaxNameTags, 0, "Maximum number of player and player-owned nametags to show. (0=unlimited)")
+        .validator(
+            [](auto& value)
+            {
+                if (value < 0)
+                {
+                    value = 0;
+                }
+                else if (value > 500)
+                {
+                    value = 500;
+                }
+            });
 
     S(bool, HidePlayerOwnedInCombat, false, "Hide player-owned characters when you are in combat")
         .onChanged(forceInvisibility);
@@ -198,6 +226,37 @@ public:
                 }
             });
 
+    S(int32_t,
+      CharacterPriorityMode,
+      0,
+      "Character priority mode.\n0: Original - no priority ordering of characters\n1: Custom - order characters by the "
+      "priorities below")
+        .validator(
+            [](auto& value)
+            {
+                if (value < 0 || value > 1)
+                {
+                    value = 0;
+                }
+            });
+
+    // Custom priority ranks, only used when CharacterPriorityMode is Custom. 0 = highest
+    // priority. The UI keeps these as a permutation of 0..5; equal ranks simply tie and fall
+    // back to distance ordering. The local player is always processed first and is not
+    // grouped into one of these categories.
+    S(int32_t, PriorityTarget, 0, "Custom priority rank for the targeted character. (0 = highest)")
+        .validator(clampPriorityRank);
+    S(int32_t, PriorityParty, 1, "Custom priority rank for party members. (0 = highest)").validator(clampPriorityRank);
+    S(int32_t, PrioritySquad, 2, "Custom priority rank for squad members. (0 = highest)").validator(clampPriorityRank);
+    S(int32_t, PriorityFriends, 3, "Custom priority rank for friends. (0 = highest)").validator(clampPriorityRank);
+    S(int32_t, PriorityActiveGuild, 4, "Custom priority rank for active guild members. (0 = highest)")
+        .validator(clampPriorityRank);
+    S(int32_t,
+      PriorityStrangers,
+      5,
+      "Custom priority rank for everyone else, including other guilds and NPCs. (0 = highest)")
+        .validator(clampPriorityRank);
+
 #ifndef BUILDING_ON_GITHUB
     S(bool, DebugRenderVisible, false, "Render debug info for visible characters");
     S(bool, DebugRenderHidden, false, "Render debug info for hidden characters");
@@ -241,6 +300,20 @@ public:
             });
 
     S(bool, OverlayOpen, true, "Overlay opened/closed");
+
+    S(int32_t, LastTab, 0, "The last selected settings tab.")
+        .validator(
+            [](auto& value)
+            {
+                if (value < 0)
+                {
+                    value = 0;
+                }
+                else if (value >= kSettingsTabCount)
+                {
+                    value = kSettingsTabCount - 1;
+                }
+            });
 
     S(int32_t, ActiveProfile, 0, "The currently active profile index")
         .validator(

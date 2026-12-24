@@ -100,7 +100,7 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
 
     if (wParam == VK_ESCAPE && isCapturing())
     {
-        stopCapturing(true);
+        stopCapturing(false); // cancel the capture, keep the previous binding
         return 0;
     }
 
@@ -253,41 +253,70 @@ void HotkeyManager::renderHotkey(const std::string& id, Hotkey& hotkey)
     ui::tooltip(hotkey.label.c_str());
     ImGui::TableSetColumnIndex(1);
 
+    ImGui::PushID(id.c_str());
     if (capturing)
     {
-        ImGui::PushID((id + "_capturing").c_str());
-        if (ImGui::Button("Press Keys...", ImVec2(-FLT_MIN, 0)))
+        if (ImGui::Button("Cancel", ImVec2(-FLT_MIN, 0)))
         {
-            _hotkeyCapturing    = "";
-            _captureJustStarted = false;
-            hotkey.vkCode       = 0;
-            LOG_INFO("Updated hotkey \"{}\" to {}", id, hotkey.toString());
-            _needSave = true;
+            stopCapturing(false); // keep the previous binding
         }
+        ui::tooltip("Cancel capturing, keep the previous binding");
     }
     else
     {
-        ImGui::PushID(id.c_str());
         if (ImGui::Button(hotkey.toString().c_str(), ImVec2(-FLT_MIN, 0)))
         {
             _hotkeyCapturing    = id;
             _captureJustStarted = true;
         }
-    }
+        ui::tooltip(hotkey.label.c_str());
 
+        if (hotkey.vkCode != 0 && ImGui::BeginPopupContextItem("##reset"))
+        {
+            if (ImGui::MenuItem("Reset to None"))
+            {
+                hotkey.vkCode = 0;
+                hotkey.ctrl   = false;
+                hotkey.shift  = false;
+                hotkey.alt    = false;
+                hotkey.active = false;
+                LOG_INFO("Updated hotkey \"{}\" to {}", id, hotkey.toString());
+                _needSave = true;
+            }
+            ImGui::EndPopup();
+        }
+    }
     ImGui::PopID();
+
+    ImGui::TableSetColumnIndex(2);
+    if (!capturing && hotkey.vkCode != 0)
+    {
+        ImGui::PushID((id + "_reset").c_str());
+        if (ImGui::Button("x", ImVec2(-FLT_MIN, 0)))
+        {
+            hotkey.vkCode = 0;
+            hotkey.ctrl   = false;
+            hotkey.shift  = false;
+            hotkey.alt    = false;
+            hotkey.active = false;
+            LOG_INFO("Updated hotkey \"{}\" to {}", id, hotkey.toString());
+            _needSave = true;
+        }
+        ui::tooltip("Reset to None");
+        ImGui::PopID();
+    }
 }
 
-void HotkeyManager::renderHotkeys()
+void HotkeyManager::renderHotkeys(const float height)
 {
     if (ImGui::BeginTable("hotkey_table",
-                          2,
+                          3,
                           ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_ScrollY,
-                          ImVec2(ui::labelOffset + ui::fieldWidth, 150)))
+                          ImVec2(ui::labelOffset + ui::fieldWidth, height)))
     {
         ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Button", ImGuiTableColumnFlags_WidthFixed, ui::fieldWidth);
-        ImGui::TableNextRow();
+        ImGui::TableSetupColumn("Reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         for (auto& [id, hotkey] : _hotkeys)
         {
             ImGui::TableNextRow();

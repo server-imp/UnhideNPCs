@@ -56,17 +56,14 @@ void ui::renderWindow()
         return;
     }
 
-    ImGui::SetNextWindowSize(ImVec2 {0, 0}); // Auto size
+    // Non-resizable: the width auto-sizes to fit the content column and the height is pinned
+    // to a comfortable fixed value (the tab content scrolls within it). The window can be
+    // moved, but not resized.
+    ImGui::SetNextWindowSize(ImVec2(ui::contentWidth(), 620.0f));
+
     if (ImGui::Begin("UnhideNPCs [ ALT+SHIFT+U ]", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize))
     {
         {
-            static ImGuiWindow* tmp = nullptr;
-            if (tmp)
-            {
-                ImGui::GetCurrentContext()->MovingWindow = tmp;
-                tmp                                      = nullptr;
-            }
-
             const auto window = ImGui::GetCurrentWindow();
 
             const auto   min = ImVec2(0.0f, 0.0f);
@@ -309,14 +306,14 @@ void ui::onD3DResizeBuffers(const memory::hooks::D3D11* hk, const bool pre)
     }
 }
 
-static void ApplyTheme()
+void ui::applyTheme()
 {
     ImGuiStyle& style = ImGui::GetStyle();
 
     style.WindowPadding     = ImVec2(12, 10);
-    style.FramePadding      = ImVec2(6, 4);
-    style.CellPadding       = ImVec2(6, 4);
-    style.ItemSpacing       = ImVec2(8, 6);
+    style.FramePadding      = ImVec2(6, 3);
+    style.CellPadding       = ImVec2(6, 3);
+    style.ItemSpacing       = ImVec2(8, 4);
     style.ItemInnerSpacing  = ImVec2(6, 4);
     style.TouchExtraPadding = ImVec2(0, 0);
 
@@ -347,19 +344,23 @@ static void ApplyTheme()
     const auto cyanMagic     = ImVec4(0.20f, 0.90f, 0.80f, 1.00f);
     const auto gold          = ImVec4(0.85f, 0.70f, 0.25f, 1.00f);
     const auto goldDim       = ImVec4(0.55f, 0.45f, 0.18f, 1.00f);
-    const auto bgDark        = ImVec4(0.07f, 0.08f, 0.10f, 0.85f);
-    const auto bgMid         = ImVec4(0.11f * 2, 0.13f * 2, 0.16f * 2, 0.85f);
-    const auto bgLight       = ImVec4(0.16f * 2, 0.18f * 2, 0.22f * 2, 0.85f);
+    const auto bgMid         = ImVec4(0.22f, 0.26f, 0.32f, 0.85f);
+    const auto bgLight       = ImVec4(0.32f, 0.36f, 0.44f, 0.85f);
+    const auto transparent   = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
     const auto text          = ImVec4(0.85f, 0.90f, 0.88f, 1.00f);
     const auto textDim       = ImVec4(0.45f, 0.55f, 0.52f, 1.00f);
 
     ImVec4* colors = style.Colors;
 
+    const auto windowBgPlain = ImVec4(0.07f, 0.08f, 0.10f, 0.75f);
+
     colors[ImGuiCol_Text]         = text;
     colors[ImGuiCol_TextDisabled] = textDim;
 
-    colors[ImGuiCol_WindowBg] = bgDark;
-    colors[ImGuiCol_ChildBg]  = bgDark;
+    // The main window keeps a translucent dark backdrop so it reads as a panel; the child
+    // container regions and menu bar stay fully transparent (no stacking opaque boxes).
+    colors[ImGuiCol_WindowBg] = windowBgPlain;
+    colors[ImGuiCol_ChildBg]  = transparent;
     colors[ImGuiCol_PopupBg]  = bgMid;
 
     colors[ImGuiCol_Border]       = emeraldDim;
@@ -369,13 +370,13 @@ static void ApplyTheme()
     colors[ImGuiCol_FrameBgHovered] = emeraldDim;
     colors[ImGuiCol_FrameBgActive]  = emerald;
 
-    colors[ImGuiCol_TitleBg]          = bgDark;
+    colors[ImGuiCol_TitleBg]          = windowBgPlain;
     colors[ImGuiCol_TitleBgActive]    = emeraldDim;
-    colors[ImGuiCol_TitleBgCollapsed] = bgDark;
+    colors[ImGuiCol_TitleBgCollapsed] = windowBgPlain;
 
-    colors[ImGuiCol_MenuBarBg] = bgMid;
+    colors[ImGuiCol_MenuBarBg] = transparent;
 
-    colors[ImGuiCol_ScrollbarBg]          = bgDark;
+    colors[ImGuiCol_ScrollbarBg]          = transparent;
     colors[ImGuiCol_ScrollbarGrab]        = emeraldDim;
     colors[ImGuiCol_ScrollbarGrabHovered] = emerald;
     colors[ImGuiCol_ScrollbarGrabActive]  = emeraldBright;
@@ -439,6 +440,8 @@ bool ui::onD3DStarted(const memory::hooks::D3D11* hk)
 
     ImGuiIO& io = ImGui::GetIO();
 
+    io.ConfigWindowsMoveFromTitleBarOnly = true; // move the overlay only by dragging its title bar
+
     io.IniFilename = "./addons/UnhideNPCs/imgui.ini";
     io.LogFilename = "./addons/UnhideNPCs/imgui.log";
 
@@ -448,7 +451,7 @@ bool ui::onD3DStarted(const memory::hooks::D3D11* hk)
     io.FontDefault = io.Fonts->AddFontDefault(&cfg);
     io.Fonts->Build();
 
-    ApplyTheme();
+    ui::applyTheme();
 
     wndProcHook.emplace(hk->hWnd());
     wndProcHook->addCallback(onWndProc);

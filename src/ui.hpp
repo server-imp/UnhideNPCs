@@ -47,6 +47,12 @@ namespace ui
 
     void errorText(const char* text, bool& trigger, size_t displayTime);
 
+    // Auto-size width helper: returns the content width the window needs (labelled column +
+    // window padding) as cached on the last rendered frame.
+    float contentWidth();
+
+    void applyTheme();
+
     void renderOptions();
 
     void renderWindow();

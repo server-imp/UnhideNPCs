@@ -13,9 +13,19 @@ namespace
 {
     constexpr size_t CheckboxGroupColumns = 3;
 
+    // All checkbox groups inside one settings window share a single column layout so the
+    // checkboxes align vertically across groups. Each frame we track the widest entry label
+    // rendered by any group; the all-time maximum becomes the shared label column for every
+    // group. Spacing is only spread for multi-column groups, so single-item groups stay
+    // aligned with their column counterpart.
     float checkboxGroupMaxLabelWidth             = 0.0f;
     float checkboxGroupCurrentFrameMaxLabelWidth = 0.0f;
     int   checkboxGroupLastFrame                 = -1;
+
+    // The window's content is laid out on a fixed column (label + field). We cache the total
+    // horizontal extent needed on each frame so the window can auto-size its width; the window
+    // height is fixed by ui.cpp.
+    float lastContentWidth = 0.0f;
 
     void beginCheckboxGroupFrame()
     {
@@ -25,7 +35,7 @@ namespace
             return;
         }
 
-        if (checkboxGroupCurrentFrameMaxLabelWidth > 0.0f)
+        if (checkboxGroupCurrentFrameMaxLabelWidth > checkboxGroupMaxLabelWidth)
         {
             checkboxGroupMaxLabelWidth = checkboxGroupCurrentFrameMaxLabelWidth;
         }
@@ -37,7 +47,47 @@ namespace
     {
         return maxLabelWidth + ImGui::GetStyle().ItemSpacing.x * 2.0f + ImGui::GetFrameHeight();
     }
+
+    struct WindowBounds
+    {
+        ImVec2 min;
+        ImVec2 max;
+    };
+
+    WindowBounds currentWindowBounds()
+    {
+        const ImVec2 min  = ImGui::GetWindowPos();
+        const ImVec2 size = ImGui::GetWindowSize();
+        return {min, ImVec2(min.x + size.x, min.y + size.y)};
+    }
+
+    void positionNextPopupInBounds(const WindowBounds& bounds, const ImVec2& popupSize)
+    {
+        if (popupSize.x <= 0.0f || popupSize.y <= 0.0f)
+        {
+            // Size is not known before the first frame; center with ImGui's pivot so the
+            // initial popup size still lands in the middle of the window.
+            ImGui::SetNextWindowPos(ImVec2((bounds.min.x + bounds.max.x) * 0.5f, (bounds.min.y + bounds.max.y) * 0.5f),
+                                    ImGuiCond_Always,
+                                    ImVec2(0.5f, 0.5f));
+            return;
+        }
+
+        ImVec2      pos((bounds.min.x + bounds.max.x - popupSize.x) * 0.5f,
+                        (bounds.min.y + bounds.max.y - popupSize.y) * 0.5f);
+        const float maxX = std::max(bounds.min.x, bounds.max.x - popupSize.x);
+        const float maxY = std::max(bounds.min.y, bounds.max.y - popupSize.y);
+        pos.x            = std::clamp(pos.x, bounds.min.x, maxX);
+        pos.y            = std::clamp(pos.y, bounds.min.y, maxY);
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    }
 } // namespace
+
+float ui::contentWidth()
+{
+    // Fall back to a sensible default on the first frame(s) before renderOptions has run.
+    return lastContentWidth > 0.0f ? lastContentWidth : ImGui::GetFontSize() * 22.0f;
+}
 
 void ui::tooltip(const char* text)
 {
@@ -54,6 +104,7 @@ void ui::tooltip(const char* text)
 bool ui::checkbox(const char* label, const char* id, bool& value, const char* tip)
 {
     const float initialCursorX = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("%s", label);
     tooltip(tip);
     ImGui::SameLine();
@@ -110,6 +161,15 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
 
     if (count == 1)
     {
+        if (label)
+        {
+            ImGui::TextUnformatted(label);
+            if (tooltip)
+            {
+                ui::tooltip(tooltip);
+            }
+        }
+
         char id[32];
         snprintf(id, sizeof(id), "##%p", static_cast<void*>(items[0].value));
         const auto result = ui::checkbox(items[0].label, id, *items[0].value, items[0].tooltip);
@@ -125,8 +185,24 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
     const ImVec2 spacing          = ImGui::GetStyle().ItemSpacing;
     const float  checkBoxSize     = ImGui::GetFrameHeight();
     const float  rowHeight        = spacing.y + checkBoxSize;
-    const float  columnSpacing    = checkboxGroupColumnSpacing(maxLabelWidth);
+    const float  borderInset      = spacing.x;
+    const float  firstCheckboxX   = borderInset + maxLabelWidth + spacing.x;
 
+    float columnSpacing = checkboxGroupColumnSpacing(maxLabelWidth);
+    if (CheckboxGroupColumns > 1)
+    {
+        // Spread the columns across the full content width (but never closer than the
+        // label-based spacing) so multi-column groups line up with single-item groups.
+        const float contentWidth = ui::labelOffset + ui::fieldWidth;
+        const float spreadSpacing =
+            (contentWidth - borderInset - firstCheckboxX - checkBoxSize) / static_cast<float>(CheckboxGroupColumns - 1);
+        if (spreadSpacing > columnSpacing)
+        {
+            columnSpacing = spreadSpacing;
+        }
+    }
+
+    float headerHeight = 0.0f;
     if (label)
     {
         ImGui::TextUnformatted(label);
@@ -134,10 +210,12 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
         {
             ui::tooltip(tooltip);
         }
+        headerHeight = ImGui::GetTextLineHeight() + spacing.y;
     }
 
     auto result = false;
 
+    const float rowsStartY = initialCursorPos.y + headerHeight;
     for (size_t i = 0; i < count; ++i)
     {
         const size_t column = i % CheckboxGroupColumns;
@@ -145,8 +223,8 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
 
         const auto& item = items[i];
 
-        const float y = initialCursorPos.y + static_cast<float>(row) * rowHeight;
-        const float x = initialCursorPos.x + ui::labelOffset + static_cast<float>(column) * columnSpacing;
+        const float y = rowsStartY + static_cast<float>(row) * rowHeight;
+        const float x = initialCursorPos.x + firstCheckboxX + static_cast<float>(column) * columnSpacing;
 
         if (item.label)
         {
@@ -174,10 +252,10 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
 
     const size_t totalRows = (count + CheckboxGroupColumns - 1) / CheckboxGroupColumns;
 
-    const ImVec2 groupMin(initialScreenPos.x - spacing.x, initialScreenPos.y - spacing.y);
-    const ImVec2 groupMax(initialScreenPos.x + ui::labelOffset
-                              + static_cast<float>(CheckboxGroupColumns - 1) * columnSpacing + checkBoxSize + spacing.x,
-                          initialScreenPos.y + static_cast<float>(totalRows) * rowHeight);
+    const float  rowsStartScreenY = initialScreenPos.y + headerHeight;
+    const ImVec2 groupMin(initialScreenPos.x, rowsStartScreenY - spacing.y);
+    const ImVec2 groupMax(initialScreenPos.x + ui::labelOffset + ui::fieldWidth,
+                          rowsStartScreenY + static_cast<float>(totalRows) * rowHeight);
 
     ImVec4 borderColor = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
     borderColor.x += 0.12f;
@@ -190,8 +268,8 @@ bool ui::checkboxGroup(const char* label, const char* tooltip, const std::vector
 
     ImGui::GetWindowDrawList()->AddRect(groupMin, groupMax, borderColorU32, ImGui::GetStyle().ChildRounding);
 
-    // Move cursor below entire group
-    ImGui::SetCursorPos(ImVec2(initialCursorPos.x, initialCursorPos.y + static_cast<float>(totalRows) * rowHeight));
+    // Move cursor below entire group with a small gap before the next widget
+    ImGui::SetCursorPos(ImVec2(initialCursorPos.x, rowsStartY + static_cast<float>(totalRows) * rowHeight + spacing.y));
 
     return result;
 }
@@ -200,6 +278,7 @@ bool
 ui::combo(const char* label, const char* id, int& value, const char* const* items, const size_t count, const char* tip)
 {
     const float initialCursorX = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("%s", label);
     tooltip(tip);
     ImGui::SameLine();
@@ -219,6 +298,7 @@ bool ui::sliderInt(const char*   label,
                    const char*   tip)
 {
     const float initialCursorX = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("%s", label);
     tooltip(tip);
     ImGui::SameLine();
@@ -233,6 +313,7 @@ bool ui::sliderFloat(
     const char* label, const char* id, float& value, const float min, const float max, const char* fmt, const char* tip)
 {
     const float initialCursorX = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
     ImGui::Text("%s", label);
     tooltip(tip);
     ImGui::SameLine();
@@ -278,33 +359,28 @@ void ui::separatorText(const char* text)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
 
-    const float fullWidth = ImGui::GetContentRegionAvail().x;
-    const float textWidth = ImGui::CalcTextSize(text).x;
-
-    float lineWidth = (fullWidth - textWidth - style.ItemSpacing.x * 2.0f) * 0.5f;
-    if (lineWidth < 1.0f)
-    {
-        lineWidth = 1.0f;
-    }
+    const float fullWidth  = ImGui::GetContentRegionAvail().x;
+    const float textWidth  = ImGui::CalcTextSize(text).x;
+    const float lineHeight = ImGui::GetTextLineHeight();
 
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     ImDrawList*  draw   = ImGui::GetWindowDrawList();
 
-    const float y = cursor.y + ImGui::GetTextLineHeight() * 0.5f;
+    const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+    const ImU32 lineColor = ImGui::GetColorU32(ImGuiCol_Separator);
 
-    const ImU32 color = ImGui::GetColorU32(ImGuiCol_Separator);
+    draw->AddText(cursor, textColor, text);
 
-    // Left line
-    draw->AddLine(ImVec2(cursor.x, y), ImVec2(cursor.x + lineWidth, y), color);
+    const float textEndX   = cursor.x + textWidth;
+    const float lineY      = cursor.y + lineHeight * 0.5f;
+    const float lineStartX = textEndX + style.ItemSpacing.x;
 
-    // Text
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + lineWidth + style.ItemSpacing.x);
-    ImGui::TextUnformatted(text);
+    if (lineStartX < cursor.x + fullWidth)
+    {
+        draw->AddLine(ImVec2(lineStartX, lineY), ImVec2(cursor.x + fullWidth, lineY), lineColor);
+    }
 
-    // Right line
-    const ImVec2 textEnd = ImGui::GetItemRectMax();
-
-    draw->AddLine(ImVec2(textEnd.x + style.ItemSpacing.x, y), ImVec2(cursor.x + fullWidth, y), color);
+    ImGui::Dummy(ImVec2(textWidth, lineHeight));
 }
 
 bool ui::textLink(const char* label, const bool centered)
@@ -324,7 +400,7 @@ bool ui::textLink(const char* label, const bool centered)
     const bool hovered = ImGui::IsItemHovered();
     const bool clicked = ImGui::IsItemClicked();
 
-    const ImU32 color = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+    const ImU32 color = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered);
 
     ImGui::GetWindowDrawList()->AddText(pos, color, label);
 
@@ -360,7 +436,7 @@ void ui::errorText(const char* text, bool& trigger, const size_t displayTime = 5
     trigger       = false;
 
 render:
-    ImGui::TextColored({1.0f, 0.f, 0.f, 255}, "%s", text);
+    ImGui::TextColored({0.9f, 0.35f, 0.35f, 1.0f}, "%s", text);
 }
 
 static const char* ranks[] = {"Normal", "Veteran", "Elite", "Champion", "Legendary"};
@@ -368,12 +444,18 @@ static const char* modes[] = {"Both", "Attackable", "Non-Attackable"};
 
 static const char* instanceModes[] = {"Always On", "Disabled in instances", "Instances only"};
 
+static const char* characterPriorityModes[] = {"Original", "Custom"};
+
 static std::vector<const char*> profileOptions {};
 
 static void renderProfileOptions()
 {
-    static char profileNameBuffer[64] {};
-    int         selected = unpc::settings->ActiveProfile.get();
+    static char   profileNameBuffer[64] {};
+    static bool   profileNameIsNew = false;
+    static bool   profileNameError = false;
+    static ImVec2 removePopupSize {};
+    static ImVec2 renamePopupSize {};
+    int           selected = unpc::settings->ActiveProfile.get();
 
     if (profileOptions.empty())
     {
@@ -381,32 +463,37 @@ static void renderProfileOptions()
         {
             profileOptions.push_back(child->name().c_str());
         }
-
-        strcpy_s(profileNameBuffer, sizeof(profileNameBuffer), unpc::settings->children()[selected]->name().c_str());
     }
 
-    if (ui::combo("Profile", "##profile", selected, profileOptions.data(), profileOptions.size(), "The profile to use"))
+    const ImGuiStyle& style             = ImGui::GetStyle();
+    const float       initialCursorX    = ImGui::GetCursorPosX();
+    const float       profileLabelWidth = ImGui::CalcTextSize("Profile").x;
+    const float       newWidth          = ImGui::CalcTextSize("New").x + style.FramePadding.x * 2.0f;
+    const float       removeWidth       = ImGui::CalcTextSize("Remove").x + style.FramePadding.x * 2.0f;
+    const float       renameWidth       = ImGui::CalcTextSize("Rename").x + style.FramePadding.x * 2.0f;
+    const float       comboStartX       = initialCursorX + profileLabelWidth + style.ItemSpacing.x;
+    const float       rowRightX         = initialCursorX + ui::labelOffset + ui::fieldWidth;
+    const float       comboWidth =
+        std::max(70.0f, rowRightX - comboStartX - newWidth - renameWidth - removeWidth - style.ItemSpacing.x * 3.0f);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Profile");
+    ui::tooltip("The profile to use");
+    ImGui::SameLine();
+
+    ImGui::PushItemWidth(comboWidth);
+    if (ImGui::Combo("##profile", &selected, profileOptions.data(), static_cast<int>(profileOptions.size())))
     {
         unpc::settings->ActiveProfile.set(selected);
         profileOptions.clear();
         ++re::forceVisibility;
     }
+    ImGui::PopItemWidth();
 
-    if (ui::textboxButton(
-            "##profileName", "New Profile Name", profileNameBuffer, std::size(profileNameBuffer), "Rename Profile"))
+    ImGui::SameLine();
+    if (ImGui::Button("New", ImVec2(newWidth, 0.0f)))
     {
-        if (unpc::settings->ActiveProfile.get() > 0 && profileNameBuffer[0])
-        {
-            unpc::settings->renameProfile(unpc::settings->children()[unpc::settings->ActiveProfile.get()]->name(),
-                                          profileNameBuffer);
-            profileOptions.clear();
-            ++re::forceVisibility;
-        }
-    }
-
-    if (ui::button("New Profile"))
-    {
-        const char* newName = profileNameBuffer[0] ? profileNameBuffer : "Profile";
+        const char* newName = "Profile";
         auto        i       = 0;
         auto        name    = std::format("{}", newName);
         while (unpc::settings->profileExists(name))
@@ -414,24 +501,145 @@ static void renderProfileOptions()
             ++i;
             name = std::format("{} {}", newName, i);
         }
-        unpc::settings->addProfile(name);
-        unpc::settings->ActiveProfile.set(static_cast<int32_t>(unpc::settings->children().size()) - 1);
-        profileOptions.clear();
-        ++re::forceVisibility;
+        strcpy_s(profileNameBuffer, sizeof(profileNameBuffer), name.c_str());
+        profileNameIsNew = true;
+        profileNameError = false;
+        ImGui::OpenPopup("Rename Profile");
     }
+    ui::tooltip("Create a new profile from the current settings");
 
-    if (ui::button("Remove Profile"))
+    ImGui::SameLine();
+    const int activeProfile = unpc::settings->ActiveProfile.get();
+    if (ImGui::Button("Rename", ImVec2(renameWidth, 0.0f)))
     {
-        const int i = unpc::settings->ActiveProfile.get();
-        if (i > 0)
+        if (activeProfile > 0)
         {
-            unpc::settings->ActiveProfile.set(i - 1);
-            unpc::settings->removeProfile(unpc::settings->children()[i]->name());
-            profileOptions.clear();
-            ++re::forceVisibility;
+            strcpy_s(profileNameBuffer,
+                     sizeof(profileNameBuffer),
+                     unpc::settings->children()[activeProfile]->name().c_str());
+            profileNameIsNew = false;
+            profileNameError = false;
+            ImGui::OpenPopup("Rename Profile");
         }
     }
-    ui::tooltip("Remove current profile");
+    ui::tooltip(activeProfile > 0 ? "Rename current profile" : "The default profile cannot be renamed");
+
+    ImGui::SameLine();
+    if (ImGui::Button("Remove", ImVec2(removeWidth, 0.0f)))
+    {
+        if (activeProfile > 0)
+        {
+            ImGui::OpenPopup("Remove Profile");
+        }
+    }
+    ui::tooltip(activeProfile > 0 ? "Remove current profile" : "The default profile cannot be removed");
+
+    const WindowBounds removeBounds = currentWindowBounds();
+    positionNextPopupInBounds(removeBounds, removePopupSize);
+    if (ImGui::BeginPopupModal("Remove Profile", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        removePopupSize = ImGui::GetWindowSize();
+        const int i     = unpc::settings->ActiveProfile.get();
+        if (i > 0)
+        {
+            ImGui::TextWrapped("Remove profile \"%s\"?\nThis cannot be undone.",
+                               unpc::settings->children()[i]->name().c_str());
+            ImGui::Spacing();
+            if (ImGui::Button("Remove", ImVec2(removeWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
+            {
+                unpc::settings->ActiveProfile.set(i - 1);
+                unpc::settings->removeProfile(unpc::settings->children()[i]->name());
+                profileOptions.clear();
+                ++re::forceVisibility;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(removeWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    const WindowBounds renameBounds = currentWindowBounds();
+    positionNextPopupInBounds(renameBounds, renamePopupSize);
+    if (ImGui::BeginPopupModal("Rename Profile", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        renamePopupSize = ImGui::GetWindowSize();
+        ImGui::TextUnformatted("Profile name");
+        if (ImGui::IsWindowAppearing())
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
+
+        ImGui::PushItemWidth(220.0f);
+        bool confirm = ImGui::InputText("##renameProfileName",
+                                        profileNameBuffer,
+                                        std::size(profileNameBuffer),
+                                        ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited())
+        {
+            profileNameError = false;
+        }
+        ImGui::PopItemWidth();
+
+        if (profileNameError)
+        {
+            ImGui::TextColored({0.9f, 0.35f, 0.35f, 1.0f}, "%s", "Enter a unique profile name");
+        }
+
+        ImGui::Spacing();
+        if (ImGui::Button(profileNameIsNew ? "Create" : "Rename", ImVec2(renameWidth + 20.0f, 0.0f)))
+        {
+            confirm = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(renameWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+
+        if (confirm)
+        {
+            const int active = unpc::settings->ActiveProfile.get();
+            bool      valid  = profileNameBuffer[0] != '\0';
+            if (valid)
+            {
+                if (profileNameIsNew)
+                {
+                    valid = !unpc::settings->profileExists(profileNameBuffer);
+                }
+                else if (active > 0)
+                {
+                    const auto& oldName = unpc::settings->children()[active]->name();
+                    valid = oldName == profileNameBuffer || !unpc::settings->profileExists(profileNameBuffer);
+                }
+            }
+
+            if (!valid)
+            {
+                profileNameError = true;
+            }
+            else
+            {
+                if (profileNameIsNew)
+                {
+                    unpc::settings->addProfile(profileNameBuffer);
+                    unpc::settings->ActiveProfile.set(static_cast<int32_t>(unpc::settings->children().size()) - 1);
+                }
+                else if (active > 0)
+                {
+                    unpc::settings->renameProfile(unpc::settings->children()[active]->name(), profileNameBuffer);
+                }
+                profileOptions.clear();
+                ++re::forceVisibility;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+
+        ImGui::EndPopup();
+    }
 }
 
 void ui::renderOptions()
@@ -463,545 +671,826 @@ void ui::renderOptions()
     fieldWidth = static_cast<float>(CheckboxGroupColumns - 1) * checkboxGroupColumnSpacing(checkboxGroupMaxLabelWidth)
                + checkBoxSize;
 
+    // Cache the full intended content width so the window frame (rendered from ui.cpp) can
+    // auto-size its width to fit the column; the window height is fixed by ui.cpp.
+    const ImGuiStyle& contentStyle = ImGui::GetStyle();
+    lastContentWidth               = labelOffset + fieldWidth + contentStyle.WindowPadding.x * 2.0f;
+
     renderProfileOptions();
 
-    separatorText("Show");
+    // Reserve room for the footer so the tab content scrolls independently of it, and pin the
+    // footer to the window bottom by giving the tab area the remaining vertical space.
+    // The footer is a (zero-height) separator followed by one text line, so its true vertical
+    // footprint is: ItemSpacing.y (separator advance) + TextLineHeight + ItemSpacing.y (text
+    // advance). Over-reserving this leaves blank space below the footer in the fixed-height
+    // window.
+    const float footerHeight = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
 
-    bool unhideNPCsChanged {}, unhidePlayersChanged {}, playerOwnedChanged {}, alwaysShowTargetChanged {};
-    bool unhideNPCs       = profile.UnhideNPCs.get();
-    bool unhidePlayers    = profile.UnhidePlayers.get();
-    bool playerOwned      = profile.PlayerOwned.get();
-    bool alwaysShowTarget = profile.AlwaysShowTarget.get();
-
-    bool hideOffScreen = profile.HideOffScreen.get();
-    bool error1 = false, error2 = false, error3 = false;
-
-    if (checkboxGroup(
-            "Unhide",
-            "The selected will be unhidden",
-            std::vector<CheckboxGroupEntry> {
-                {        "NPCs",profile.UnhideNPCs.description().c_str(),&unhideNPCs,&unhideNPCsChanged                                                                                             },
-                {     "Players", profile.UnhidePlayers.description().c_str(), &unhidePlayers,    &unhidePlayersChanged},
-                {"Player-Owned",   profile.PlayerOwned.description().c_str(),   &playerOwned,      &playerOwnedChanged},
-                {      "Target",
-                 profile.AlwaysShowTarget.description().c_str(),
-                 &alwaysShowTarget,
-                 &alwaysShowTargetChanged                                                                             }
-    }))
+    bool        hotkeysTabActive = false;
+    static bool restoreLastTab   = true;
+    const auto  lastTab          = std::clamp(settings.LastTab.get(), 0, kSettingsTabCount - 1);
+    auto        tabFlags         = [&](const int32_t index) -> ImGuiTabItemFlags
     {
-        if (unhideNPCsChanged)
+        return restoreLastTab && index == lastTab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+    };
+    auto markTabActive = [&](const int32_t index)
+    {
+        if (settings.LastTab.get() != index)
         {
-            if (hideOffScreen)
+            settings.LastTab.set(index);
+        }
+    };
+
+    const float tabAvailHeight = std::max(50.0f, ImGui::GetContentRegionAvail().y - footerHeight);
+    if (ImGui::BeginChild("##settingsTabsScroll", ImVec2(0.0f, tabAvailHeight), false, ImGuiWindowFlags_NoMove))
+    {
+        if (ImGui::BeginTabBar("##settingsTabs"))
+        {
+            if (ImGui::BeginTabItem("Characters", nullptr, tabFlags(0)))
             {
-                unhideNPCs = true;
-                error1     = true;
+                markTabActive(0);
+                separatorText("Show");
+
+                bool unhideNPCsChanged {}, unhidePlayersChanged {}, playerOwnedChanged {}, alwaysShowTargetChanged {};
+                bool unhideNPCs       = profile.UnhideNPCs.get();
+                bool unhidePlayers    = profile.UnhidePlayers.get();
+                bool playerOwned      = profile.PlayerOwned.get();
+                bool alwaysShowTarget = profile.AlwaysShowTarget.get();
+
+                bool hideOffScreen = profile.HideOffScreen.get();
+                bool error1 = false, error2 = false, error3 = false;
+
+                if (checkboxGroup(
+                        "Unhide",
+                        "The selected will be unhidden",
+                        std::vector<CheckboxGroupEntry> {
+                            {        "NPCs",profile.UnhideNPCs.description().c_str(),&unhideNPCs,         &unhideNPCsChanged             },
+                            {     "Players",
+                             profile.UnhidePlayers.description().c_str(),
+                             &unhidePlayers,
+                             &unhidePlayersChanged   },
+                            {"Player-Owned",
+                             profile.PlayerOwned.description().c_str(),
+                             &playerOwned,
+                             &playerOwnedChanged     },
+                            {      "Target",
+                             profile.AlwaysShowTarget.description().c_str(),
+                             &alwaysShowTarget,
+                             &alwaysShowTargetChanged}
+                }))
+                {
+                    if (unhideNPCsChanged)
+                    {
+                        if (hideOffScreen)
+                        {
+                            unhideNPCs = true;
+                            error1     = true;
+                        }
+                        else
+                        {
+                            profile.UnhideNPCs.set(unhideNPCs);
+                        }
+                    }
+                    if (unhidePlayersChanged)
+                    {
+                        if (hideOffScreen)
+                        {
+                            unhidePlayers = true;
+                            error2        = true;
+                        }
+                        else
+                        {
+                            profile.UnhidePlayers.set(unhidePlayers);
+                        }
+                    }
+                    if (playerOwnedChanged)
+                    {
+                        if (hideOffScreen)
+                        {
+                            playerOwned = true;
+                            error3      = true;
+                        }
+                        else
+                        {
+                            profile.PlayerOwned.set(playerOwned);
+                        }
+                    }
+                    if (alwaysShowTargetChanged)
+                    {
+                        profile.AlwaysShowTarget.set(alwaysShowTarget);
+                    }
+                }
+                ui::errorText("NPCs is required by \"Hide Off-Screen\"\nTry using \"Max NPCs\" before disabling this",
+                              error1);
+                ui::errorText(
+                    "Players is required by \"Hide Off-Screen\"\nTry using \"Max Players\" before disabling this",
+                    error2);
+                ui::errorText("Player-Owned is required by \"Hide Off-Screen\"\nTry using \"Max Player-Owned\" before "
+                              "disabling\nthis",
+                              error3);
+
+                bool unhideLowQuality      = profile.UnhideLowQuality.get();
+                bool unhideMountLowQuality = profile.UnhideMountLowQuality.get();
+                bool unhideLowQualityChanged {}, unhideMountLowQualityChanged {};
+
+                if (checkboxGroup("Basic Models",
+                                  "Use basic models when unhiding",
+                                  std::vector<CheckboxGroupEntry> {
+                                      {   "All",
+                                       profile.UnhideLowQuality.description().c_str(),
+                                       &unhideLowQuality,
+                                       &unhideLowQualityChanged     },
+                                      {"Mounts",
+                                       profile.UnhideMountLowQuality.description().c_str(),
+                                       &unhideMountLowQuality,
+                                       &unhideMountLowQualityChanged}
+                }))
+                {
+                    if (unhideLowQualityChanged)
+                    {
+                        profile.UnhideLowQuality.set(unhideLowQuality);
+                    }
+                    if (unhideMountLowQualityChanged)
+                    {
+                        profile.UnhideMountLowQuality.set(unhideMountLowQuality);
+                    }
+                }
+                separatorText("Hide");
+
+                if (checkbox("Hide Off-Screen",
+                             "##hideOffScreen",
+                             hideOffScreen,
+                             profile.HideOffScreen.description().c_str()))
+                {
+                    if (!unhideNPCs)
+                    {
+                        profile.UnhideNPCs.set(true);
+                    }
+                    if (!unhidePlayers)
+                    {
+                        profile.UnhidePlayers.set(true);
+                    }
+                    if (!playerOwned)
+                    {
+                        profile.PlayerOwned.set(true);
+                    }
+                    profile.HideOffScreen.set(hideOffScreen);
+                }
+
+                ImGui::Spacing();
+                if (ImGui::BeginTable("##hideCharacterMatrix",
+                                      3,
+                                      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg,
+                                      ImVec2(ui::labelOffset + ui::fieldWidth, 0.0f)))
+                {
+                    ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthStretch, 1.8f);
+                    ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("Player-Owned", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+                    ImGui::TableHeadersRow();
+
+                    auto renderCell = [](const char* id, auto& setting)
+                    {
+                        bool value = setting.get();
+                        if (ImGui::Checkbox(id, &value))
+                        {
+                            setting.set(value);
+                        }
+                        ui::tooltip(setting.description().c_str());
+                    };
+
+                    auto renderRuleRow =
+                        [&](const char* rule, const bool hasPlayers, auto* playersSetting, auto& ownedSetting)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::PushID(rule);
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextUnformatted(rule);
+
+                        ImGui::TableSetColumnIndex(1);
+                        if (hasPlayers)
+                        {
+                            renderCell("##players", *playersSetting);
+                        }
+                        else
+                        {
+                            ImGui::TextDisabled("-");
+                        }
+
+                        ImGui::TableSetColumnIndex(2);
+                        renderCell("##owned", ownedSetting);
+                        ImGui::PopID();
+                    };
+
+                    renderRuleRow("All", true, &profile.HidePlayers, profile.HidePlayerOwned);
+                    renderRuleRow("Blocked", true, &profile.HideBlockedPlayers, profile.HideBlockedPlayersOwned);
+                    renderRuleRow("Non-Group", true, &profile.HideNonGroupMembers, profile.HideNonGroupMembersOwned);
+                    renderRuleRow("Strangers", true, &profile.HideStrangers, profile.HideStrangersOwned);
+                    renderRuleRow("Non-Guild", true, &profile.HideNonGuildMembers, profile.HideNonGuildMembersOwned);
+                    renderRuleRow("Non-Friends", true, &profile.HideNonFriends, profile.HideNonFriendsOwned);
+                    renderRuleRow("Mine", false, &profile.HidePlayers, profile.HidePlayerOwnedSelf);
+                    renderRuleRow("Instances", false, &profile.HidePlayers, profile.HideOwnedInstances);
+
+                    ImGui::EndTable();
+                }
+
+                bool hidePlayersInCombatChanged {}, hidePlayerOwnedInCombatChanged {};
+                bool hidePlayersInCombat     = profile.HidePlayersInCombat.get();
+                bool hidePlayerOwnedInCombat = profile.HidePlayerOwnedInCombat.get();
+                if (checkboxGroup("In Combat",
+                                  "When in combat, hide the following",
+                                  std::vector<CheckboxGroupEntry> {
+                                      {     "Players",
+                                       profile.HidePlayersInCombat.description().c_str(),
+                                       &hidePlayersInCombat,
+                                       &hidePlayersInCombatChanged    },
+                                      {"Player-Owned",
+                                       profile.HidePlayerOwnedInCombat.description().c_str(),
+                                       &hidePlayerOwnedInCombat,
+                                       &hidePlayerOwnedInCombatChanged}
+                }))
+                {
+                    if (hidePlayersInCombatChanged)
+                    {
+                        profile.HidePlayersInCombat.set(hidePlayersInCombat);
+                    }
+                    if (hidePlayerOwnedInCombatChanged)
+                    {
+                        profile.HidePlayerOwnedInCombat.set(hidePlayerOwnedInCombat);
+                    }
+                }
+
+                ImGui::EndTabItem();
             }
-            else
+            if (ImGui::BeginTabItem("Limits", nullptr, tabFlags(1)))
             {
-                profile.UnhideNPCs.set(unhideNPCs);
+                markTabActive(1);
+                separatorText("Filter");
+
+                if (auto maxDistance = static_cast<int32_t>(profile.MaximumDistance.get());
+                    sliderInt("Max Distance",
+                              "##maxDistance",
+                              maxDistance,
+                              0,
+                              175,
+                              maxDistance == 0 ? "Unlimited" : "%d meters",
+                              profile.MaximumDistance.description().c_str()))
+                {
+                    profile.MaximumDistance.set(static_cast<float>(maxDistance));
+                }
+
+                int minimumRank = profile.MinimumRank.get();
+                if (combo("Minimum Rank",
+                          "##minRank",
+                          minimumRank,
+                          ranks,
+                          IM_ARRAYSIZE(ranks),
+                          profile.MinimumRank.description().c_str()))
+                {
+                    profile.MinimumRank.set(minimumRank);
+                }
+
+                int attackable = profile.Attackable.get();
+                if (combo("Attackable",
+                          "##attackable",
+                          attackable,
+                          modes,
+                          IM_ARRAYSIZE(modes),
+                          profile.Attackable.description().c_str()))
+                {
+                    profile.Attackable.set(attackable);
+                }
+
+                separatorText("Priority");
+
+                int characterPriorityMode = profile.CharacterPriorityMode.get();
+                if (combo("Priority Mode",
+                          "##characterPriorityMode",
+                          characterPriorityMode,
+                          characterPriorityModes,
+                          IM_ARRAYSIZE(characterPriorityModes),
+                          profile.CharacterPriorityMode.description().c_str()))
+                {
+                    profile.CharacterPriorityMode.set(characterPriorityMode);
+                }
+
+                if (characterPriorityMode == 1)
+                {
+                    struct PriorityCategory
+                    {
+                        const char*           label;
+                        const char*           description;
+                        fw::Setting<int32_t>* rank; // 0 = highest priority
+                    };
+
+                    const PriorityCategory categories[] = {
+                        {      "Target","The character you currently have targeted",      &profile.PriorityTarget                                        },
+                        {       "Party",                     "Members of your party",       &profile.PriorityParty},
+                        {       "Squad",                     "Members of your squad",       &profile.PrioritySquad},
+                        {     "Friends",              "Players on your friends list",     &profile.PriorityFriends},
+                        {"Active Guild",              "Members of your active guild", &profile.PriorityActiveGuild},
+                        {   "Strangers",
+                         "Everyone else, including other guilds, players and NPCs",   &profile.PriorityStrangers  },
+                    };
+
+                    ImGui::TextDisabled("Order left to right - drag to reorder");
+                    ui::tooltip("Drag a chip onto another to swap, or between chips to reorder.\n"
+                                "Higher priority characters are processed first and consume the finite "
+                                "Max Players / Max NPCs quotas first.");
+
+                    // Show the categories in their current priority order
+                    std::vector<const PriorityCategory*> order;
+                    order.reserve(IM_ARRAYSIZE(categories));
+                    for (const auto& category : categories)
+                    {
+                        order.push_back(&category);
+                    }
+                    std::stable_sort(order.begin(),
+                                     order.end(),
+                                     [](const PriorityCategory* lhs, const PriorityCategory* rhs)
+                                     {
+                                         return lhs->rank->get() < rhs->rank->get();
+                                     });
+
+                    // Horizontal chips reordered by drag & drop. Each chip is color coded by
+                    // priority level and acts as a drop target: dropping on a chip swaps the two
+                    // categories, while dropping in the gaps/margins inserts between chips (shown
+                    // with an insertion bar).
+                    const char*  priorityDragPayload = "UNHIDENPCS_PRIORITY_CATEGORY";
+                    const int    priorityCount       = static_cast<int>(order.size());
+                    const ImVec4 priorityHigh        = ImVec4(0.13f, 0.70f, 0.52f, 1.0f); // emerald
+                    const ImVec4 priorityLow         = ImVec4(0.10f, 0.13f, 0.17f, 1.0f); // dark slate
+                    const ImU32  highlight           = ImGui::GetColorU32(ImVec4(0.30f, 1.00f, 0.80f, 1.00f));
+                    const ImU32  chipTextColor       = IM_COL32(255, 255, 255, 235);
+                    const float  chipHeight          = ImGui::GetFrameHeight();
+                    const float  chipPadding         = 5.0f;
+                    const float  chipGap             = 4.0f;
+                    const float  chipRounding        = ImGui::GetStyle().FrameRounding;
+
+                    // Make sure the window is wide enough to keep all chips on one row.
+                    float chipsTotalWidth = 0.0f;
+                    for (const auto* category : order)
+                    {
+                        chipsTotalWidth += ImGui::CalcTextSize(category->label).x + chipPadding * 2.0f;
+                    }
+                    chipsTotalWidth += chipGap * static_cast<float>(std::max(0, priorityCount - 1));
+                    const float neededWindowWidth = chipsTotalWidth + ImGui::GetStyle().WindowPadding.x * 2.0f + 2.0f;
+                    if (neededWindowWidth > lastContentWidth)
+                    {
+                        lastContentWidth = neededWindowWidth;
+                    }
+
+                    const ImGuiPayload* activePayload = ImGui::GetDragDropPayload();
+                    const bool draggingPriority       = activePayload && activePayload->IsDataType(priorityDragPayload)
+                                                     && activePayload->DataSize == static_cast<int>(sizeof(int));
+                    const int  draggedFrom = draggingPriority ? *static_cast<const int*>(activePayload->Data) : -1;
+
+                    for (size_t i = 0; i < order.size(); ++i)
+                    {
+                        if (i > 0)
+                        {
+                            ImGui::SameLine(0.0f, chipGap);
+                        }
+
+                        const auto* category = order[i];
+                        ImGui::PushID(category->label);
+
+                        const float chipWidth = ImGui::CalcTextSize(category->label).x + chipPadding * 2.0f;
+                        ImGui::InvisibleButton(category->label, ImVec2(chipWidth, chipHeight));
+
+                        const ImVec2 min      = ImGui::GetItemRectMin();
+                        const ImVec2 max      = ImGui::GetItemRectMax();
+                        const bool   hovered  = ImGui::IsItemHovered();
+                        const bool   active   = ImGui::IsItemActive();
+                        const bool   isSource = draggingPriority && draggedFrom == static_cast<int>(i);
+                        auto*        drawList = ImGui::GetWindowDrawList();
+
+                        // Color code each chip by its current priority level
+                        const float progress =
+                            priorityCount > 1 ? static_cast<float>(i) / static_cast<float>(priorityCount - 1) : 0.0f;
+                        ImVec4 chipColor = ImLerp(priorityHigh, priorityLow, progress);
+                        if (hovered || active)
+                        {
+                            chipColor.x = ImMin(1.0f, chipColor.x + 0.12f);
+                            chipColor.y = ImMin(1.0f, chipColor.y + 0.12f);
+                            chipColor.z = ImMin(1.0f, chipColor.z + 0.12f);
+                        }
+                        if (isSource)
+                        {
+                            chipColor.w = 0.55f;
+                        }
+
+                        drawList->AddRectFilled(min, max, ImGui::GetColorU32(chipColor), chipRounding);
+                        drawList->AddRect(min,
+                                          max,
+                                          ImGui::GetColorU32(ImGuiCol_Border, hovered || active ? 1.0f : 0.55f),
+                                          chipRounding);
+
+                        // Category label
+                        const ImVec2 labelSize = ImGui::CalcTextSize(category->label);
+                        drawList->AddText(
+                            ImVec2((min.x + max.x - labelSize.x) * 0.5f, (min.y + max.y - labelSize.y) * 0.5f),
+                            chipTextColor,
+                            category->label);
+
+                        ui::tooltip(
+                            std::format(
+                                "Priority {} of {}\n{}\nDrag to reorder", i + 1, priorityCount, category->description)
+                                .c_str());
+
+                        if (hovered || active)
+                        {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                        }
+
+                        if (ImGui::BeginDragDropSource())
+                        {
+                            ImGui::SetDragDropPayload(priorityDragPayload, &i, sizeof(int));
+                            ImGui::Text("Move %s", category->label);
+                            ImGui::TextDisabled("Drop on a chip to swap, or between chips to reorder");
+                            ImGui::EndDragDropSource();
+                        }
+
+                        // Expand the drop target into the gaps and outer margins so chips can be
+                        // dropped between any two positions, including left of the first chip.
+                        const float  targetPadLeft  = i == 0 ? 8.0f : chipGap * 0.5f;
+                        const float  targetPadRight = i + 1 == order.size() ? 8.0f : chipGap * 0.5f;
+                        const ImRect targetRect(ImVec2(min.x - targetPadLeft, min.y),
+                                                ImVec2(max.x + targetPadRight, max.y));
+                        const bool   dropHovered =
+                            ImGui::BeginDragDropTargetCustom(targetRect, ImGui::GetID(category->label));
+                        if (dropHovered)
+                        {
+                            const float mouseX   = ImGui::GetIO().MousePos.x;
+                            const float chipW    = max.x - min.x;
+                            const float edgeZone = ImMin(chipW * 0.25f, 10.0f);
+
+                            // Center of a chip swaps; the chip edges and the gaps/margins insert
+                            // before or after it.
+                            enum class DropMode
+                            {
+                                InsertBefore,
+                                Swap,
+                                InsertAfter
+                            };
+                            DropMode dropMode = DropMode::Swap;
+                            if (mouseX < min.x || mouseX < min.x + edgeZone)
+                            {
+                                dropMode = DropMode::InsertBefore;
+                            }
+                            else if (mouseX > max.x || mouseX > max.x - edgeZone)
+                            {
+                                dropMode = DropMode::InsertAfter;
+                            }
+
+                            if (dropMode == DropMode::Swap)
+                            {
+                                if (draggedFrom >= 0 && draggedFrom != static_cast<int>(i))
+                                {
+                                    drawList->AddRectFilled(ImVec2(min.x, min.y),
+                                                            ImVec2(max.x, max.y),
+                                                            ImGui::GetColorU32(ImVec4(0.30f, 1.00f, 0.80f, 0.22f)),
+                                                            chipRounding);
+                                    drawList->AddRect(ImVec2(min.x - 1.0f, min.y - 1.0f),
+                                                      ImVec2(max.x + 1.0f, max.y + 1.0f),
+                                                      highlight,
+                                                      chipRounding,
+                                                      0,
+                                                      2.5f);
+                                }
+                            }
+                            else
+                            {
+                                const bool insertAfter = dropMode == DropMode::InsertAfter;
+                                const int  insertAt    = static_cast<int>(i) + (insertAfter ? 1 : 0);
+
+                                // Draw an insertion bar between the chips where the dragged chip
+                                // will land. Keep it inside the clipped content area at the ends.
+                                int finalIndex = insertAt;
+                                if (draggedFrom >= 0 && draggedFrom < finalIndex)
+                                {
+                                    --finalIndex;
+                                }
+                                if (draggedFrom != finalIndex || draggedFrom < 0)
+                                {
+                                    float lineX = insertAfter ? max.x + chipGap * 0.5f : min.x - chipGap * 0.5f;
+                                    if (i == 0 && !insertAfter)
+                                    {
+                                        lineX = min.x + 1.5f;
+                                    }
+                                    if (i + 1 == order.size() && insertAfter)
+                                    {
+                                        lineX = max.x - 1.5f;
+                                    }
+                                    drawList->AddLine(
+                                        ImVec2(lineX, min.y - 1.0f), ImVec2(lineX, max.y + 1.0f), highlight, 3.0f);
+                                }
+                            }
+
+                            if (const auto* payload = ImGui::AcceptDragDropPayload(
+                                    priorityDragPayload, ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+                            {
+                                const auto from = *static_cast<const int*>(payload->Data);
+                                if (from >= 0 && from < priorityCount && from != static_cast<int>(i))
+                                {
+                                    if (dropMode == DropMode::Swap)
+                                    {
+                                        // Swap the dragged category with the hovered one and
+                                        // renumber ranks so they stay a permutation of 0..5.
+                                        std::vector<const PriorityCategory*> reordered = order;
+                                        std::swap(reordered[static_cast<size_t>(from)], reordered[i]);
+                                        for (size_t j = 0; j < reordered.size(); ++j)
+                                        {
+                                            reordered[j]->rank->set(static_cast<int32_t>(j));
+                                        }
+                                    }
+                                    else
+                                    {
+                                        // Insert at the chosen position and renumber ranks so they
+                                        // stay a permutation of 0..5.
+                                        const bool insertAfter = dropMode == DropMode::InsertAfter;
+                                        const int  insertAt    = static_cast<int>(i) + (insertAfter ? 1 : 0);
+                                        std::vector<const PriorityCategory*> reordered = order;
+                                        auto* dragged = reordered[static_cast<size_t>(from)];
+                                        reordered.erase(reordered.begin() + from);
+                                        int target = insertAt;
+                                        if (from < target)
+                                        {
+                                            --target;
+                                        }
+                                        target = std::clamp(target, 0, priorityCount - 1);
+                                        reordered.insert(reordered.begin() + target, dragged);
+                                        for (size_t j = 0; j < reordered.size(); ++j)
+                                        {
+                                            reordered[j]->rank->set(static_cast<int32_t>(j));
+                                        }
+                                    }
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+
+                        ImGui::PopID();
+                    }
+                    ImGui::Spacing();
+                }
+
+                int32_t maxPlayersVisible = profile.MaxPlayersVisible.get();
+                if (sliderInt("Max Players",
+                              "##MaxPlayersVisible",
+                              maxPlayersVisible,
+                              0,
+                              250,
+                              maxPlayersVisible == 0 ? "Unlimited" : "%d",
+                              profile.MaxPlayersVisible.description().c_str()))
+                {
+                    profile.MaxPlayersVisible.set(maxPlayersVisible);
+                }
+
+                int32_t maxPlayerOwnedVisible = profile.MaxPlayerOwnedVisible.get();
+                if (sliderInt("Max Player-Owned",
+                              "##MaxPlayerOwnedVisible",
+                              maxPlayerOwnedVisible,
+                              0,
+                              100,
+                              maxPlayerOwnedVisible == 0 ? "Unlimited" : "%d",
+                              profile.MaxPlayerOwnedVisible.description().c_str()))
+                {
+                    profile.MaxPlayerOwnedVisible.set(maxPlayerOwnedVisible);
+                }
+
+                int32_t maxNPCs = profile.MaxNpcs.get();
+                if (sliderInt("Max NPCs",
+                              "##maxNPCs",
+                              maxNPCs,
+                              0,
+                              1000,
+                              maxNPCs == 0 ? "Unlimited" : "%d",
+                              profile.MaxNpcs.description().c_str()))
+                {
+                    profile.MaxNpcs.set(maxNPCs);
+                }
+
+                int instanceBehaviour = profile.InstanceBehaviour.get();
+                if (combo("Instance Behaviour",
+                          "##instances",
+                          instanceBehaviour,
+                          instanceModes,
+                          IM_ARRAYSIZE(instanceModes),
+                          profile.InstanceBehaviour.description().c_str()))
+                {
+                    profile.InstanceBehaviour.set(instanceBehaviour);
+                }
+                ImGui::Spacing();
+                if (ImGui::Button("Force Visibility", {labelOffset + fieldWidth, 30}))
+                {
+                    ++re::forceVisibility;
+                }
+                tooltip("Forces all characters to be visible for the next frame\n"
+                        "Useful for \"resetting\" things after modifying any settings.");
+
+                ImGui::EndTabItem();
             }
-        }
-        if (unhidePlayersChanged)
-        {
-            if (hideOffScreen)
+            if (ImGui::BeginTabItem("Nametags", nullptr, tabFlags(2)))
             {
-                unhidePlayers = true;
-                error2        = true;
+                markTabActive(2);
+                bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {}, hideNameTagsPlayersChanged {},
+                    hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {},
+                    hideNameTagsAltUnhideChanged {};
+                bool hideNameTagsHiddenOnly  = profile.HideNameTagsHiddenOnly.get();
+                bool hideNameTagsCombatOnly  = profile.HideNameTagsCombatOnly.get();
+                bool hideNameTagsPlayers     = profile.HideNameTagsPlayers.get();
+                bool hideNameTagsPlayerOwned = profile.HideNameTagsPlayerOwned.get();
+                bool hideNameTagsStrangers   = profile.HideNameTagsStrangers.get();
+                bool hideNameTagsNPCs        = profile.HideNameTagsNPCs.get();
+                bool hideNameTagsAltUnhide   = profile.HideNameTagsAltUnhide.get();
+                if (checkboxGroup("Nametags",
+                                  "Hide nametags for the selected characters",
+                                  std::vector<CheckboxGroupEntry> {
+                                      {"Hidden Only",
+                                       profile.HideNameTagsHiddenOnly.description().c_str(),
+                                       &hideNameTagsHiddenOnly,
+                                       &hideNameTagsHiddenOnlyChanged },
+                                      {"Combat Only",
+                                       profile.HideNameTagsCombatOnly.description().c_str(),
+                                       &hideNameTagsCombatOnly,
+                                       &hideNameTagsCombatOnlyChanged },
+                                      {    "Players",
+                                       profile.HideNameTagsPlayers.description().c_str(),
+                                       &hideNameTagsPlayers,
+                                       &hideNameTagsPlayersChanged    },
+                                      {      "Owned",
+                                       profile.HideNameTagsPlayerOwned.description().c_str(),
+                                       &hideNameTagsPlayerOwned,
+                                       &hideNameTagsPlayerOwnedChanged},
+                                      {  "Strangers",
+                                       profile.HideNameTagsStrangers.description().c_str(),
+                                       &hideNameTagsStrangers,
+                                       &hideNameTagsStrangersChanged  },
+                                      {       "NPCs",
+                                       profile.HideNameTagsNPCs.description().c_str(),
+                                       &hideNameTagsNPCs,
+                                       &hideNameTagsNPCsChanged       },
+                                      { "Alt Unhide",
+                                       profile.HideNameTagsAltUnhide.description().c_str(),
+                                       &hideNameTagsAltUnhide,
+                                       &hideNameTagsAltUnhideChanged  }
+                }))
+                {
+                    if (hideNameTagsHiddenOnlyChanged)
+                    {
+                        profile.HideNameTagsHiddenOnly.set(hideNameTagsHiddenOnly);
+                    }
+                    if (hideNameTagsCombatOnlyChanged)
+                    {
+                        profile.HideNameTagsCombatOnly.set(hideNameTagsCombatOnly);
+                    }
+                    if (hideNameTagsPlayersChanged)
+                    {
+                        profile.HideNameTagsPlayers.set(hideNameTagsPlayers);
+                    }
+                    if (hideNameTagsPlayerOwnedChanged)
+                    {
+                        profile.HideNameTagsPlayerOwned.set(hideNameTagsPlayerOwned);
+                    }
+                    if (hideNameTagsStrangersChanged)
+                    {
+                        profile.HideNameTagsStrangers.set(hideNameTagsStrangers);
+                    }
+                    if (hideNameTagsNPCsChanged)
+                    {
+                        profile.HideNameTagsNPCs.set(hideNameTagsNPCs);
+                    }
+                    if (hideNameTagsAltUnhideChanged)
+                    {
+                        profile.HideNameTagsAltUnhide.set(hideNameTagsAltUnhide);
+                    }
+                }
+
+                int32_t maxNameTags = profile.MaxNameTags.get();
+                if (sliderInt("Max Nametags",
+                              "##MaxNameTags",
+                              maxNameTags,
+                              0,
+                              500,
+                              maxNameTags == 0 ? "Unlimited" : "%d",
+                              profile.MaxNameTags.description().c_str()))
+                {
+                    profile.MaxNameTags.set(maxNameTags);
+                }
+
+                ImGui::EndTabItem();
             }
-            else
+            if (ImGui::BeginTabItem("Misc", nullptr, tabFlags(3)))
             {
-                profile.UnhidePlayers.set(unhidePlayers);
+                markTabActive(3);
+                std::vector<CheckboxGroupEntry> entries {};
+                bool forceConsoleChanged {}, loadScreenBoostChanged {}, closeOnEscapeChanged {};
+                bool forceConsole    = settings.ForceConsole.get();
+                bool loadScreenBoost = settings.LoadScreenBoost.get();
+                bool closeOnEscape   = settings.CloseOnEscape.get();
+
+                entries.emplace_back(
+                    "Console", settings.ForceConsole.description().c_str(), &forceConsole, &forceConsoleChanged);
+                entries.emplace_back("Load Boost",
+                                     settings.LoadScreenBoost.description().c_str(),
+                                     &loadScreenBoost,
+                                     &loadScreenBoostChanged);
+                entries.emplace_back(
+                    "Esc Close", settings.CloseOnEscape.description().c_str(), &closeOnEscape, &closeOnEscapeChanged);
+
+                if (checkboxGroup(nullptr, nullptr, entries))
+                {
+                    if (forceConsoleChanged)
+                    {
+                        settings.ForceConsole.set(forceConsole);
+                        unpc::logger->setConsole(forceConsole);
+                    }
+                    if (loadScreenBoostChanged)
+                    {
+                        settings.LoadScreenBoost.set(loadScreenBoost);
+                    }
+                    if (closeOnEscapeChanged)
+                    {
+                        settings.CloseOnEscape.set(closeOnEscape);
+                    }
+                }
+
+                if (unpc::mode == unpc::EMode::Proxy || unpc::mode == unpc::EMode::Injected)
+                {
+                    float overlayFontSize = settings.OverlayFontSize.get();
+                    if (sliderFloat("Font Size",
+                                    "##OverlayFontSize",
+                                    overlayFontSize,
+                                    10,
+                                    20,
+                                    "%.0f",
+                                    settings.OverlayFontSize.description().c_str()))
+                    {
+                        settings.OverlayFontSize.set(std::roundf(overlayFontSize));
+                    }
+                }
+
+                ImGui::EndTabItem();
             }
-        }
-        if (playerOwnedChanged)
-        {
-            if (hideOffScreen)
+            if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlags(4)))
             {
-                playerOwned = true;
-                error3      = true;
+                markTabActive(4);
+                hotkeysTabActive = true;
+                // Fill the available tab height with a scrollable list.
+                unpc::hotkeyManager.renderHotkeys(ImGui::GetContentRegionAvail().y);
+                ImGui::EndTabItem();
             }
-            else
+#ifndef BUILDING_ON_GITHUB
+            if (ImGui::BeginTabItem("Developer", nullptr, tabFlags(5)))
             {
-                profile.PlayerOwned.set(playerOwned);
+                markTabActive(5);
+                re::debugMenu();
+
+                ImGui::Spacing();
+                if (ImGui::BeginTable("DebugStats",
+                                      3,
+                                      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg,
+                                      ImVec2(ui::labelOffset + ui::fieldWidth, 0.0f)))
+                {
+                    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+                    ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("Hidden", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableHeadersRow();
+
+                    auto Row = [](const char* name, const uint32_t visible, const uint32_t culled)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextUnformatted(name);
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::Text("%d", visible);
+                        ImGui::TableSetColumnIndex(2);
+                        ImGui::Text("%d", culled);
+                    };
+
+                    Row("Players", unpc::numPlayersVisible, unpc::numPlayersCulled);
+                    Row("Mounts", unpc::numMountsVisible, unpc::numMountsCulled);
+                    Row("Owned", unpc::numPlayerOwnedVisible, unpc::numPlayerOwnedCulled);
+                    Row("NPCs", unpc::numNPCVisible, unpc::numNPCCulled);
+
+                    ImGui::EndTable();
+                }
+                ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+                ImGui::EndTabItem();
             }
-        }
-        if (alwaysShowTargetChanged)
-        {
-            profile.AlwaysShowTarget.set(alwaysShowTarget);
-        }
-    }
-    ui::errorText("NPCs is required by \"Hide Off-Screen\"\nTry using \"Max NPCs\" before disabling this", error1);
-    ui::errorText("Players is required by \"Hide Off-Screen\"\nTry using \"Max Players\" before disabling this",
-                  error2);
-    ui::errorText(
-        "Player-Owned is required by \"Hide Off-Screen\"\nTry using \"Max Player-Owned\" before disabling\nthis",
-        error3);
-    ImGui::NewLine();
-
-    bool unhideLowQuality      = profile.UnhideLowQuality.get();
-    bool unhideMountLowQuality = profile.UnhideMountLowQuality.get();
-    bool unhideLowQualityChanged {}, unhideMountLowQualityChanged {};
-
-    if (checkboxGroup(
-            "Basic Models",
-            "Use basic models when unhiding",
-            std::vector<CheckboxGroupEntry> {
-                {   "All",profile.UnhideLowQuality.description().c_str(),&unhideLowQuality,&unhideLowQualityChanged                   },
-                {"Mounts",
-                 profile.UnhideMountLowQuality.description().c_str(),
-                 &unhideMountLowQuality,
-                 &unhideMountLowQualityChanged}
-    }))
-    {
-        if (unhideLowQualityChanged)
-        {
-            profile.UnhideLowQuality.set(unhideLowQuality);
-        }
-        if (unhideMountLowQualityChanged)
-        {
-            profile.UnhideMountLowQuality.set(unhideMountLowQuality);
+#endif // BUILDING_ON_GITHUB
+            ImGui::EndTabBar();
+            restoreLastTab = false;
         }
     }
-    ImGui::NewLine();
-    if (auto maxDistance = static_cast<int32_t>(profile.MaximumDistance.get());
-        sliderInt("Max Distance",
-                  "##maxDistance",
-                  maxDistance,
-                  0,
-                  175,
-                  maxDistance == 0 ? "Unlimited" : "%d meters",
-                  profile.MaximumDistance.description().c_str()))
-    {
-        profile.MaximumDistance.set(static_cast<float>(maxDistance));
-    }
+    ImGui::EndChild();
 
-    int minimumRank = profile.MinimumRank.get();
-    if (combo("Minimum Rank",
-              "##minRank",
-              minimumRank,
-              ranks,
-              IM_ARRAYSIZE(ranks),
-              profile.MinimumRank.description().c_str()))
-    {
-        profile.MinimumRank.set(minimumRank);
-    }
-
-    int attackable = profile.Attackable.get();
-    if (combo("Attackable",
-              "##attackable",
-              attackable,
-              modes,
-              IM_ARRAYSIZE(modes),
-              profile.Attackable.description().c_str()))
-    {
-        profile.Attackable.set(attackable);
-    }
-
-    separatorText("Hide");
-
-    if (checkbox("Hide Off-Screen", "##hideOffScreen", hideOffScreen, profile.HideOffScreen.description().c_str()))
-    {
-        if (!unhideNPCs)
-        {
-            profile.UnhideNPCs.set(true);
-        }
-        if (!unhidePlayers)
-        {
-            profile.UnhidePlayers.set(true);
-        }
-        if (!playerOwned)
-        {
-            profile.PlayerOwned.set(true);
-        }
-        profile.HideOffScreen.set(hideOffScreen);
-    }
-
-    bool hideAllPlayersChanged {}, hideBlockedPlayersChanged {}, hideNonGroupPlayersChanged {}, hideStrangersChanged {},
-        hideNonGuildPlayersChanged {}, hideNonFriendPlayersChanged {};
-    bool hidePlayers         = profile.HidePlayers.get();
-    bool hideBlockedPlayers  = profile.HideBlockedPlayers.get();
-    bool hideNonGroupMembers = profile.HideNonGroupMembers.get();
-    bool hideStrangers       = profile.HideStrangers.get();
-    bool hideNonGuildMembers = profile.HideNonGuildMembers.get();
-    bool hideNonFriends      = profile.HideNonFriends.get();
-
-    if (checkboxGroup(
-            "Players",
-            "Players that match the selected criteria will be hidden",
-            std::vector<CheckboxGroupEntry> {
-                {        "All",profile.HidePlayers.description().c_str(),&hidePlayers,&hideAllPlayersChanged                                                                                            },
-                {    "Blocked",
-                 profile.HideBlockedPlayers.description().c_str(),
-                 &hideBlockedPlayers,
-                 &hideBlockedPlayersChanged                                                                              },
-                {  "Non-Group",
-                 profile.HideNonGroupMembers.description().c_str(),
-                 &hideNonGroupMembers,
-                 &hideNonGroupPlayersChanged                                                                             },
-                {  "Strangers", profile.HideStrangers.description().c_str(), &hideStrangers,        &hideStrangersChanged},
-                {  "Non-Guild",
-                 profile.HideNonGuildMembers.description().c_str(),
-                 &hideNonGuildMembers,
-                 &hideNonGuildPlayersChanged                                                                             },
-                {"Non-Friends",
-                 profile.HideNonFriends.description().c_str(),
-                 &hideNonFriends,
-                 &hideNonFriendPlayersChanged                                                                            }
-    }))
-    {
-        if (hideAllPlayersChanged)
-        {
-            profile.HidePlayers.set(hidePlayers);
-        }
-        if (hideBlockedPlayersChanged)
-        {
-            profile.HideBlockedPlayers.set(hideBlockedPlayers);
-        }
-        if (hideNonGroupPlayersChanged)
-        {
-            profile.HideNonGroupMembers.set(hideNonGroupMembers);
-        }
-        if (hideStrangersChanged)
-        {
-            profile.HideStrangers.set(hideStrangers);
-        }
-        if (hideNonGuildPlayersChanged)
-        {
-            profile.HideNonGuildMembers.set(hideNonGuildMembers);
-        }
-        if (hideNonFriendPlayersChanged)
-        {
-            profile.HideNonFriends.set(hideNonFriends);
-        }
-    }
-    ImGui::NewLine();
-
-    bool hideAllPlayerOwnedChanged {}, hideBlockedPlayerOwnedChanged {}, hideNonGroupPlayerOwnedChanged {},
-        hideStrangersOwnedChanged {}, hideNonGuildPlayerOwnedChanged {}, hideNonFriendPlayerOwnedChanged {},
-        hideMyOwnedChanged {}, hideOwnedInstancesChanged {};
-    bool hidePlayerOwned          = profile.HidePlayerOwned.get();
-    bool hideBlockedPlayersOwned  = profile.HideBlockedPlayersOwned.get();
-    bool hideNonGroupMembersOwned = profile.HideNonGroupMembersOwned.get();
-    bool hideStrangersOwned       = profile.HideStrangersOwned.get();
-    bool hideNonGuildMembersOwned = profile.HideNonGuildMembersOwned.get();
-    bool hideNonFriendsOwned      = profile.HideNonFriendsOwned.get();
-    bool hidePlayerOwnedSelf      = profile.HidePlayerOwnedSelf.get();
-    bool hideOwnedInstance        = profile.HideOwnedInstances.get();
-
-    if (checkboxGroup(
-            "Player-Owned",
-            "Characters that are owned by the selected type of players will be hidden",
-            std::vector<CheckboxGroupEntry> {
-                {        "All",profile.HidePlayerOwned.description().c_str(),&hidePlayerOwned,&hideAllPlayerOwnedChanged                                                                                                        },
-                {    "Blocked",
-                 profile.HideBlockedPlayersOwned.description().c_str(),
-                 &hideBlockedPlayersOwned,
-                 &hideBlockedPlayerOwnedChanged                                                                                    },
-                {  "Non-Group",
-                 profile.HideNonGroupMembersOwned.description().c_str(),
-                 &hideNonGroupMembersOwned,
-                 &hideNonGroupPlayerOwnedChanged                                                                                   },
-                {  "Strangers",
-                 profile.HideStrangersOwned.description().c_str(),
-                 &hideStrangersOwned,
-                 &hideStrangersOwnedChanged                                                                                        },
-                {  "Non-Guild",
-                 profile.HideNonGuildMembersOwned.description().c_str(),
-                 &hideNonGuildMembersOwned,
-                 &hideNonGuildPlayerOwnedChanged                                                                                   },
-                {"Non-Friends",
-                 profile.HideNonFriendsOwned.description().c_str(),
-                 &hideNonFriendsOwned,
-                 &hideNonFriendPlayerOwnedChanged                                                                                  },
-                {       "Mine", profile.HidePlayerOwnedSelf.description().c_str(), &hidePlayerOwnedSelf,        &hideMyOwnedChanged},
-                {  "Instances",
-                 profile.HideOwnedInstances.description().c_str(),
-                 &hideOwnedInstance,
-                 &hideOwnedInstancesChanged                                                                                        }
-    }))
-    {
-        if (hideAllPlayerOwnedChanged)
-        {
-            profile.HidePlayerOwned.set(hidePlayerOwned);
-        }
-        if (hideBlockedPlayerOwnedChanged)
-        {
-            profile.HideBlockedPlayersOwned.set(hideBlockedPlayersOwned);
-        }
-        if (hideNonGroupPlayerOwnedChanged)
-        {
-            profile.HideNonGroupMembersOwned.set(hideNonGroupMembersOwned);
-        }
-        if (hideStrangersOwnedChanged)
-        {
-            profile.HideStrangersOwned.set(hideStrangersOwned);
-        }
-        if (hideNonGuildPlayerOwnedChanged)
-        {
-            profile.HideNonGuildMembersOwned.set(hideNonGuildMembersOwned);
-        }
-        if (hideNonFriendPlayerOwnedChanged)
-        {
-            profile.HideNonFriendsOwned.set(hideNonFriendsOwned);
-        }
-        if (hideMyOwnedChanged)
-        {
-            profile.HidePlayerOwnedSelf.set(hidePlayerOwnedSelf);
-        }
-        if (hideOwnedInstancesChanged)
-        {
-            profile.HideOwnedInstances.set(hideOwnedInstance);
-        }
-    }
-    ImGui::NewLine();
-
-    bool hidePlayersInCombatChanged {}, hidePlayerOwnedInCombatChanged {};
-    bool hidePlayersInCombat     = profile.HidePlayersInCombat.get();
-    bool hidePlayerOwnedInCombat = profile.HidePlayerOwnedInCombat.get();
-    if (checkboxGroup("In Combat",
-                      "When in combat, hide the following",
-                      std::vector<CheckboxGroupEntry> {
-                          {     "Players",
-                           profile.HidePlayersInCombat.description().c_str(),
-                           &hidePlayersInCombat,
-                           &hidePlayersInCombatChanged    },
-                          {"Player-Owned",
-                           profile.HidePlayerOwnedInCombat.description().c_str(),
-                           &hidePlayerOwnedInCombat,
-                           &hidePlayerOwnedInCombatChanged}
-    }))
-    {
-        if (hidePlayersInCombatChanged)
-        {
-            profile.HidePlayersInCombat.set(hidePlayersInCombat);
-        }
-        if (hidePlayerOwnedInCombatChanged)
-        {
-            profile.HidePlayerOwnedInCombat.set(hidePlayerOwnedInCombat);
-        }
-    }
-    ImGui::NewLine();
-
-    bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {}, hideNameTagsPlayersChanged {},
-        hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {},
-        hideNameTagsAltUnhideChanged {};
-    bool hideNameTagsHiddenOnly  = profile.HideNameTagsHiddenOnly.get();
-    bool hideNameTagsCombatOnly  = profile.HideNameTagsCombatOnly.get();
-    bool hideNameTagsPlayers     = profile.HideNameTagsPlayers.get();
-    bool hideNameTagsPlayerOwned = profile.HideNameTagsPlayerOwned.get();
-    bool hideNameTagsStrangers   = profile.HideNameTagsStrangers.get();
-    bool hideNameTagsNPCs        = profile.HideNameTagsNPCs.get();
-    bool hideNameTagsAltUnhide   = profile.HideNameTagsAltUnhide.get();
-    if (checkboxGroup(
-            "Nametags",
-            "Hide nametags for the selected characters",
-            std::vector<CheckboxGroupEntry> {
-                {"Hidden Only",
-                 profile.HideNameTagsHiddenOnly.description().c_str(),
-                 &hideNameTagsHiddenOnly,
-                 &hideNameTagsHiddenOnlyChanged                                                                            },
-                {"Combat Only",
-                 profile.HideNameTagsCombatOnly.description().c_str(),
-                 &hideNameTagsCombatOnly,
-                 &hideNameTagsCombatOnlyChanged                                                                            },
-                {    "Players",
-                 profile.HideNameTagsPlayers.description().c_str(),
-                 &hideNameTagsPlayers,
-                 &hideNameTagsPlayersChanged                                                                               },
-                {      "Owned",
-                 profile.HideNameTagsPlayerOwned.description().c_str(),
-                 &hideNameTagsPlayerOwned,
-                 &hideNameTagsPlayerOwnedChanged                                                                           },
-                {  "Strangers",
-                 profile.HideNameTagsStrangers.description().c_str(),
-                 &hideNameTagsStrangers,
-                 &hideNameTagsStrangersChanged                                                                             },
-                {       "NPCs", profile.HideNameTagsNPCs.description().c_str(), &hideNameTagsNPCs, &hideNameTagsNPCsChanged},
-                { "Alt Unhide",
-                 profile.HideNameTagsAltUnhide.description().c_str(),
-                 &hideNameTagsAltUnhide,
-                 &hideNameTagsAltUnhideChanged                                                                             }
-    }))
-    {
-        if (hideNameTagsHiddenOnlyChanged)
-        {
-            profile.HideNameTagsHiddenOnly.set(hideNameTagsHiddenOnly);
-        }
-        if (hideNameTagsCombatOnlyChanged)
-        {
-            profile.HideNameTagsCombatOnly.set(hideNameTagsCombatOnly);
-        }
-        if (hideNameTagsPlayersChanged)
-        {
-            profile.HideNameTagsPlayers.set(hideNameTagsPlayers);
-        }
-        if (hideNameTagsPlayerOwnedChanged)
-        {
-            profile.HideNameTagsPlayerOwned.set(hideNameTagsPlayerOwned);
-        }
-        if (hideNameTagsStrangersChanged)
-        {
-            profile.HideNameTagsStrangers.set(hideNameTagsStrangers);
-        }
-        if (hideNameTagsNPCsChanged)
-        {
-            profile.HideNameTagsNPCs.set(hideNameTagsNPCs);
-        }
-        if (hideNameTagsAltUnhideChanged)
-        {
-            profile.HideNameTagsAltUnhide.set(hideNameTagsAltUnhide);
-        }
-    }
-
-    ImGui::NewLine();
-    int32_t maxPlayersVisible = profile.MaxPlayersVisible.get();
-    if (sliderInt("Max Players",
-                  "##MaxPlayersVisible",
-                  maxPlayersVisible,
-                  0,
-                  250,
-                  maxPlayersVisible == 0 ? "Unlimited" : "%d",
-                  profile.MaxPlayersVisible.description().c_str()))
-    {
-        profile.MaxPlayersVisible.set(maxPlayersVisible);
-    }
-
-    int32_t maxPlayerOwnedVisible = profile.MaxPlayerOwnedVisible.get();
-    if (sliderInt("Max Player-Owned",
-                  "##MaxPlayerOwnedVisible",
-                  maxPlayerOwnedVisible,
-                  0,
-                  100,
-                  maxPlayerOwnedVisible == 0 ? "Unlimited" : "%d",
-                  profile.MaxPlayerOwnedVisible.description().c_str()))
-    {
-        profile.MaxPlayerOwnedVisible.set(maxPlayerOwnedVisible);
-    }
-
-    int32_t maxNPCs = profile.MaxNpcs.get();
-    if (sliderInt("Max NPCs",
-                  "##maxNPCs",
-                  maxNPCs,
-                  0,
-                  1000,
-                  maxNPCs == 0 ? "Unlimited" : "%d",
-                  profile.MaxNpcs.description().c_str()))
-    {
-        profile.MaxNpcs.set(maxNPCs);
-    }
-    ImGui::NewLine();
-
-    int instanceBehaviour = profile.InstanceBehaviour.get();
-    if (combo("Instance Behaviour",
-              "##instances",
-              instanceBehaviour,
-              instanceModes,
-              IM_ARRAYSIZE(instanceModes),
-              profile.InstanceBehaviour.description().c_str()))
-    {
-        profile.InstanceBehaviour.set(instanceBehaviour);
-    }
-    separatorText("Misc");
-    std::vector<CheckboxGroupEntry> entries {};
-    bool                            forceConsoleChanged {}, loadScreenBoostChanged {}, closeOnEscapeChanged {};
-    bool                            forceConsole    = settings.ForceConsole.get();
-    bool                            loadScreenBoost = settings.LoadScreenBoost.get();
-    bool                            closeOnEscape   = settings.CloseOnEscape.get();
-
-    entries.emplace_back("Console", settings.ForceConsole.description().c_str(), &forceConsole, &forceConsoleChanged);
-    entries.emplace_back(
-        "Loading Boost", settings.LoadScreenBoost.description().c_str(), &loadScreenBoost, &loadScreenBoostChanged);
-    entries.emplace_back(
-        "Esc To Close", settings.CloseOnEscape.description().c_str(), &closeOnEscape, &closeOnEscapeChanged);
-
-    if (unpc::mode == unpc::EMode::Nexus)
-    {
-        goto footer;
-    }
-
-footer:
-    if (checkboxGroup(nullptr, nullptr, entries))
-    {
-        if (forceConsoleChanged)
-        {
-            settings.ForceConsole.set(forceConsole);
-            unpc::logger->setConsole(forceConsole);
-        }
-        if (loadScreenBoostChanged)
-        {
-            settings.LoadScreenBoost.set(loadScreenBoost);
-        }
-        if (closeOnEscapeChanged)
-        {
-            settings.CloseOnEscape.set(closeOnEscape);
-        }
-    }
-    ImGui::NewLine();
-
-    if (unpc::mode == unpc::EMode::Proxy || unpc::mode == unpc::EMode::Injected)
-    {
-        float overlayFontSize = settings.OverlayFontSize.get();
-        if (sliderFloat("Font Size",
-                        "##OverlayFontSize",
-                        overlayFontSize,
-                        10,
-                        20,
-                        "%.0f",
-                        settings.OverlayFontSize.description().c_str()))
-        {
-            settings.OverlayFontSize.set(std::roundf(overlayFontSize));
-        }
-    }
-
-    if (ImGui::Button("Force Visibility", {labelOffset + fieldWidth, 30}))
-    {
-        ++re::forceVisibility;
-    }
-    tooltip("Forces all characters to be visible for the next frame\n"
-            "Useful for \"resetting\" things after modifying any settings.");
-
-    if (ImGui::TreeNodeEx("Hotkeys", ImGuiTreeNodeFlags_NoTreePushOnOpen))
-    {
-        unpc::hotkeyManager.renderHotkeys();
-    }
-    else
+    if (!hotkeysTabActive)
     {
         unpc::hotkeyManager.stopCapturing();
     }
 
-    if (ImGui::TreeNodeEx("Debug Stats", ImGuiTreeNodeFlags_NoTreePushOnOpen))
-    {
-        if (ImGui::BeginTable("DebugStats", 3, ImGuiTableFlags_SizingFixedFit))
-        {
-            ImGui::TableSetupColumn("Type");
-            ImGui::TableSetupColumn("Visible");
-            ImGui::TableSetupColumn("Hidden");
-            ImGui::TableHeadersRow();
-
-            auto Row = [](const char* name, const uint32_t visible, const uint32_t culled)
-            {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextUnformatted(name);
-                ImGui::TableSetColumnIndex(1);
-                ImGui::Text("%d", visible);
-                ImGui::TableSetColumnIndex(2);
-                ImGui::Text("%d", culled);
-            };
-
-            Row("Players", unpc::numPlayersVisible, unpc::numPlayersCulled);
-            Row("Mounts", unpc::numMountsVisible, unpc::numMountsCulled);
-            Row("Owned", unpc::numPlayerOwnedVisible, unpc::numPlayerOwnedCulled);
-            Row("NPCs", unpc::numNPCVisible, unpc::numNPCCulled);
-
-            ImGui::EndTable();
-        }
-        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
-    }
-
-    re::debugMenu();
-
-    ImGui::NewLine();
+    ImGui::Separator();
     ImGui::TextUnformatted("Report issues on");
     ImGui::SameLine();
     if (textLink("GitHub"))
