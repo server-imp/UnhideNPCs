@@ -75,6 +75,11 @@ This project is licensed under the **GNU General Public License v3.0 (GPLv3)**.
 You are free to use, modify and distribute this software under the terms of the GPLv3.  
 See the [LICENSE](LICENSE) file for full details.
 
+## Development
+
+To preview or capture screenshots of the in-game UI without launching Guild Wars 2, see
+[`tools/ui-screenshot`](tools/ui-screenshot/README.md).
+
 ## Contact / Issues
 
 If you encounter issues or have questions, please open an issue in this repository.  
