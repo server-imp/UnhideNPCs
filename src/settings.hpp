@@ -12,9 +12,9 @@ inline void forceInvisibility([[maybe_unused]] fw::SettingRefVariant& setting)
 }
 
 #ifdef BUILDING_ON_GITHUB
-inline constexpr int32_t kSettingsTabCount = 5; // Characters, Limits, Nametags, Misc, Hotkeys
+inline constexpr int32_t kSettingsTabCount = 6; // Characters, Limits, Nametags, Misc, Players, Hotkeys
 #else
-inline constexpr int32_t kSettingsTabCount = 6; // + Developer
+inline constexpr int32_t kSettingsTabCount = 7; // + Developer
 #endif
 
 // Custom character priority ranks are kept in the 0..5 range (6 categories, 0 = highest).

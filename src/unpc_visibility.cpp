@@ -10,6 +10,16 @@ const char* unpc::reason = "NONE";
 #define REASON(text)
 #endif
 
+static std::optional<PlayerListAction> manualPlayerListAction(const re::CharacterEntry& c)
+{
+    if (!playerList || !c.playerOwner || (!c.isPlayer && !c.isPlayerOwned))
+    {
+        return std::nullopt;
+    }
+
+    return playerList->findAction(PlayerId {c.playerOwner->id.hi, c.playerOwner->id.lo}, c.isPlayer, c.isPlayerOwned);
+}
+
 bool unpc::shouldHide(const re::CharacterEntry& c, const bool instanced)
 {
     if (!settings)
@@ -20,6 +30,17 @@ bool unpc::shouldHide(const re::CharacterEntry& c, const bool instanced)
     REASON(nullptr);
 
     const auto& profile = settings->profile();
+
+    if (const auto manual = manualPlayerListAction(c))
+    {
+        if (*manual == PlayerListAction::Hide)
+        {
+            REASON("PlayerListHide");
+            return true;
+        }
+        REASON("PlayerListShow");
+        return false;
+    }
 
     if (c.isTarget && profile.AlwaysShowTarget.get())
     {
@@ -184,6 +205,18 @@ bool unpc::shouldShow(const re::CharacterEntry& c, const bool instanced)
     REASON(nullptr);
 
     const auto& profile = settings->profile();
+
+    if (const auto manual = manualPlayerListAction(c))
+    {
+        if (*manual == PlayerListAction::Hide)
+        {
+            REASON("PlayerListHide");
+            return false;
+        }
+        REASON("PlayerListShow");
+        return true;
+    }
+
     if (c.isTarget && profile.AlwaysShowTarget.get())
     {
         REASON("AlwaysShowTarget");

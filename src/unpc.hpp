@@ -5,6 +5,7 @@
 #include "fw.hpp"
 #include "gw2.hpp"
 #include "hotkey.hpp"
+#include "player_list.hpp"
 #include "settings.hpp"
 
 namespace unpc
@@ -30,8 +31,7 @@ namespace unpc
 
     extern std::optional<logging::Logger> logger;
     extern std::optional<Settings>        settings;
-    extern std::optional<memory::Detour>  lodManagerUpdateHook;
-    extern std::optional<memory::Detour>  worldToScreenHook;
+    extern std::optional<PlayerList>      playerList;
     extern HotkeyManager                  hotkeyManager;
 
     extern HANDLE      hMutex;
@@ -75,25 +75,18 @@ namespace unpc
     // if returning false, it will go on to call shouldHide
     bool shouldShow(const re::CharacterEntry& c, bool instanced);
 
+    // Returns the current target's player ID when the target is another player, without
+    // exposing it to the UI beyond the lifetime of the call.
+    std::optional<PlayerId> getTargetPlayerId();
+
+    // Returns the current target's displayed player name when the target is another player.
+    std::optional<std::string> getTargetPlayerName();
+
     void start();
 
     void stop();
 
     void entrypoint();
-
-    // Locate asserts/errors with the specified values
-    // if lineNumber is equal to SIZE_MAX then it ignores the line number check
-    // returns the address of the first instruction (mov)
-    bool findAsserts(memory::Module&              module,
-                     size_t                       lineNumber,
-                     const std::string&           file,
-                     const std::string&           message,
-                     std::vector<memory::Handle>& results);
-
-    bool findAsserts(memory::Module&              module,
-                     const std::string&           file,
-                     const std::string&           message,
-                     std::vector<memory::Handle>& results);
 } // namespace unpc
 
 #endif // UNHIDENPCS_UNPC_HPP

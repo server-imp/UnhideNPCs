@@ -20,8 +20,7 @@ std::atomic_bool               unpc::exit {};
 std::atomic_bool               unpc::stopping {};
 std::optional<logging::Logger> unpc::logger;
 std::optional<Settings>        unpc::settings;
-std::optional<Detour>          unpc::lodManagerUpdateHook {};
-std::optional<Detour>          unpc::worldToScreenHook {};
+std::optional<PlayerList>      unpc::playerList;
 
 HotkeyManager unpc::hotkeyManager("ArenaNet_Gr_Window_Class",
                                   std::filesystem::current_path() / "addons" / "UnhideNPCs" / "hotkeys.json");
@@ -51,7 +50,27 @@ DebugRenderEntry::DebugRenderEntry(vec2 screenPos, bool isHidden, const char* te
 std::shared_mutex             unpc::debugRenderMutex {};
 std::vector<DebugRenderEntry> unpc::debugRenderEntries {};
 
-#include "re.hpp"
+std::optional<PlayerId> unpc::getTargetPlayerId()
+{
+    const auto info = re::gw2::getTargetPlayerInfo();
+    if (!info)
+    {
+        return std::nullopt;
+    }
+
+    return PlayerId {info->idHi, info->idLo};
+}
+
+std::optional<std::string> unpc::getTargetPlayerName()
+{
+    const auto info = re::gw2::getTargetPlayerInfo();
+    if (!info || info->name.empty())
+    {
+        return std::nullopt;
+    }
+
+    return info->name;
+}
 
 static void hotkeyCallback(const std::string& id)
 {
@@ -177,6 +196,9 @@ static bool initialize()
         return false;
     }
 
+    playerList.emplace(std::filesystem::current_path() / "addons" / "UnhideNPCs" / "player-list.json");
+    playerList->load();
+
     if (auto& profile = settings->profile(); profile.HideOffScreen.get())
     {
         if (!profile.UnhidePlayers.get())
@@ -205,97 +227,8 @@ static bool initialize()
         LOG_ERR("Unable to find \"Gw2-64.exe\", using fallback module: \"{}\"", game.name());
     }
 
-    Handle  ptr {};
-    RefData ref {};
-
-    auto setModelStateVtablePattern = Pattern("SetModelStateVtableCall", re::patternSetModelStateVtableCall)
-                                          .callback(
-                                              [&](const Handle& ptr)
-                                              {
-                                                  re::vtableIndex = ptr.add(2).deref<uint32_t>() / 8;
-                                                  LOG_DBG("VTable Index: {}", re::vtableIndex);
-                                                  return true;
-                                              });
-
-    if (!setModelStateVtablePattern.resolve(game.textSections(), ptr))
+    if (!re::initializeHooks(game))
     {
-        return false;
-    }
-
-    auto lodManagerUpdatePattern =
-        Pattern("AvCharLodManagerUpdateCall", re::patternAvCharLodManagerUpdateCall).add(10).relCall();
-    if (!lodManagerUpdatePattern.resolve(game.textSections(), ptr))
-    {
-        return false;
-    }
-    lodManagerUpdateHook.emplace(
-        "LOD Manager Update Hook", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::lodManagerUpdateDetour));
-
-    if (!re::initializeViewContext(game))
-    {
-        return false;
-    }
-
-    std::vector<Handle> asserts {};
-    if (!findAsserts(game,
-                     std::get<0>(re::patternContextCollectionAssertNAEU),
-                     std::get<1>(re::patternContextCollectionAssertNAEU),
-                     std::get<2>(re::patternContextCollectionAssertNAEU),
-                     asserts)
-        && !findAsserts(game,
-                        std::get<0>(re::patternContextCollectionAssertChina),
-                        std::get<1>(re::patternContextCollectionAssertChina),
-                        std::get<2>(re::patternContextCollectionAssertChina),
-                        asserts))
-    {
-        LOG_ERR("Unable to find ContextCollection assert");
-        return false;
-    }
-    re::gw2::getContextCollection =
-        reinterpret_cast<re::gw2::GetContextCollectionFn>(asserts[0].sub(13).resolve_relative_call().raw());
-
-    if (!game.findStringReference(re::patternViewAdvanceAgentRenderString, ref))
-    {
-        LOG_ERR("Unable to find ViewAdvanceAgentRender string reference");
-        return false;
-    }
-    re::gw2::getAvContext =
-        reinterpret_cast<re::gw2::GetAvContextFn>(ref.instruction().add(12).resolve_relative_call().raw());
-
-    if (!findAsserts(game,
-                     std::get<0>(re::patternWvGameRendererScreenPointAssertNAEU),
-                     std::get<1>(re::patternWvGameRendererScreenPointAssertNAEU),
-                     std::get<2>(re::patternWvGameRendererScreenPointAssertNAEU),
-                     asserts)
-        && !findAsserts(game,
-                        std::get<0>(re::patternWvGameRendererScreenPointAssertChina),
-                        std::get<1>(re::patternWvGameRendererScreenPointAssertChina),
-                        std::get<2>(re::patternWvGameRendererScreenPointAssertChina),
-                        asserts))
-    {
-        LOG_ERR("Unable to find WvGameRenderer screenPoint assert");
-        return false;
-    }
-    if (!game.findFunctionStart(asserts[0], ptr))
-    {
-        LOG_ERR("Unable to find WvGameRenderer screenPoint function start");
-        return false;
-    }
-    worldToScreenHook.emplace(
-        "World To Screen Hook", ptr.to_ptr<void*>(), reinterpret_cast<void*>(re::worldToScreenDetour));
-
-    re::initializeCameraUnregisterHook(game);
-    re::initializeNameTagHook(game);
-
-    if (!lodManagerUpdateHook->enable())
-    {
-        LOG_ERR("Failed to enable LOD manager update hook");
-        return false;
-    }
-
-    if (!worldToScreenHook->enable())
-    {
-        LOG_ERR("Failed to enable world to screen hook");
         return false;
     }
 
@@ -329,6 +262,10 @@ void unpc::onHookTick()
 
     hotkeyManager.update();
     settings->save();
+    if (playerList)
+    {
+        playerList->save();
+    }
 
     if (mode != EMode::Injected && mode != EMode::Proxy)
     {
@@ -373,7 +310,7 @@ void unpc::start()
 {
     const auto start = std::chrono::high_resolution_clock::now();
 
-    if (settings && logger && lodManagerUpdateHook)
+    if (settings && logger && re::lodManagerUpdateHook)
     {
         return;
     }
@@ -475,20 +412,20 @@ void unpc::stop()
         ui::d3dHook.reset();
     }
 
-    if (lodManagerUpdateHook)
+    if (re::lodManagerUpdateHook)
     {
-        if (lodManagerUpdateHook->enabled())
+        if (re::lodManagerUpdateHook->enabled())
         {
-            lodManagerUpdateHook->disable();
+            re::lodManagerUpdateHook->disable();
             waitForInFlight(re::lodManagerUpdateHookInFlight, "LOD manager update");
         }
     }
 
-    if (worldToScreenHook)
+    if (re::worldToScreenHook)
     {
-        if (worldToScreenHook->enabled())
+        if (re::worldToScreenHook->enabled())
         {
-            worldToScreenHook->disable();
+            re::worldToScreenHook->disable();
         }
 
         waitForInFlight(re::worldToScreenHookInFlight, "world to screen");
@@ -505,6 +442,7 @@ void unpc::stop()
     }
 
     settings.reset();
+    playerList.reset();
 
     if (mumbleLink && mode != EMode::Nexus)
     {
@@ -554,85 +492,4 @@ void unpc::entrypoint()
         nullptr,
         0,
         nullptr);
-}
-
-bool unpc::findAsserts(Module&              module,
-                       const size_t         lineNumber,
-                       const std::string&   file,
-                       const std::string&   message,
-                       std::vector<Handle>& results)
-{
-    if (lineNumber != SIZE_MAX)
-    {
-        LOG_DBG("Looking for asserts [0x{:X}, \"{}\", \"{}\"]", lineNumber, file, message);
-    }
-    else
-    {
-        LOG_DBG("Looking for asserts [\"{}\", \"{}\"]", file, message);
-    }
-    results.clear();
-
-    std::vector<RefData> fileRefs {};
-    std::vector<RefData> messageRefs {};
-
-    if (!module.findStringReferences(file, fileRefs))
-    {
-        return false;
-    }
-
-    if (!module.findStringReferences(message, messageRefs))
-    {
-        return false;
-    }
-
-    for (const auto& messageRefData : messageRefs)
-    {
-        for (const auto& fileRefData : fileRefs)
-        {
-            const auto& fileRef    = fileRefData.instruction();
-            const auto& messageRef = messageRefData.instruction();
-
-            // 7 bytes before the reference to the message should be a reference to the file
-            if (messageRef.sub(7) != fileRef)
-            {
-                continue;
-            }
-
-            // the subsequent instruction should be a call
-            if (messageRef.add(7).deref<uint8_t>() != 0xE8)
-            {
-                continue;
-            }
-
-            // the preceding instruction should be a mov, matching the number
-            const auto mov = fileRef.sub(5);
-            if (mov.deref<uint8_t>() != 0xB8)
-            {
-                continue;
-            }
-            if (lineNumber != SIZE_MAX && mov.add(1).deref<i32>() != lineNumber)
-            {
-                continue;
-            }
-
-            // check if mov is rex prefixed
-            if ((mov.sub(1).deref<uint8_t>() & 0xF0) == 0x40)
-            {
-                results.push_back(mov.sub(1));
-            }
-            else
-            {
-                results.push_back(mov);
-            }
-        }
-    }
-
-    LOG_DBG("Found {} asserts", results.size());
-    return !results.empty();
-}
-
-bool
-unpc::findAsserts(Module& module, const std::string& file, const std::string& message, std::vector<Handle>& results)
-{
-    return findAsserts(module, SIZE_MAX, file, message, results);
 }

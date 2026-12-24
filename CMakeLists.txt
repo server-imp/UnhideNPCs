@@ -141,6 +141,7 @@ set(UNPC_COMMON_SOURCES
         src/unpc.cpp
         src/unpc_visibility.cpp
         src/hotkey_storage.cpp
+        src/player_list.cpp
         src/MumbleLink.cpp
         ${UNPC_RE_SOURCE_DIR}/src/gw2.cpp
         ${UNPC_RE_SOURCE_DIR}/src/hook.cpp
@@ -226,6 +227,7 @@ function(add_unhidenpcs_dll TARGET_NAME IMGUI_TARGET OUTPUT_NAME)
     target_link_libraries(${TARGET_NAME} PRIVATE
             ${IMGUI_TARGET}
             fw
+            bcrypt
     )
 
     if (UNPC_BUILD_ARCDPS)

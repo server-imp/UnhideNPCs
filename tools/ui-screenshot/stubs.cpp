@@ -16,8 +16,7 @@ namespace unpc
 
     std::optional<logging::Logger> logger;
     std::optional<Settings>        settings;
-    std::optional<memory::Detour>  lodManagerUpdateHook;
-    std::optional<memory::Detour>  worldToScreenHook;
+    std::optional<PlayerList>      playerList;
 
     HotkeyManager hotkeyManager("", std::filesystem::path {});
 
@@ -45,7 +44,41 @@ namespace unpc
         : screenPos(screenPos), isHidden(isHidden), text(text)
     {
     }
+
+    std::optional<PlayerId> getTargetPlayerId()
+    {
+        return std::nullopt;
+    }
+
+    std::optional<std::string> getTargetPlayerName()
+    {
+        return std::nullopt;
+    }
 } // namespace unpc
+
+// The preview tool keeps an in-memory player list without crypto or file persistence.
+void PlayerList::load()
+{
+    std::unique_lock lock(_mutex);
+    _loaded = true;
+}
+
+void PlayerList::save() {}
+
+bool PlayerList::addEntry(const PlayerId&, const std::string&, PlayerListAction, bool, bool)
+{
+    return false;
+}
+
+std::optional<PlayerListAction> PlayerList::findAction(const PlayerId&, bool, bool) const
+{
+    return std::nullopt;
+}
+
+std::optional<PlayerListDigest> PlayerList::digestFor(const PlayerId&) const
+{
+    return std::nullopt;
+}
 
 // The preview tool never persists hotkeys.
 void HotkeyManager::save() {}

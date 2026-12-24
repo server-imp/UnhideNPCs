@@ -642,6 +642,363 @@ static void renderProfileOptions()
     }
 }
 
+static void renderPlayerListTab()
+{
+    if (!unpc::playerList)
+    {
+        return;
+    }
+
+    auto& list = *unpc::playerList;
+
+    static char                            addNameBuffer[64] {};
+    static char                            renameBuffer[64] {};
+    static std::optional<PlayerId>         addTargetId {};
+    static bool                            addNameError {};
+    static bool                            addEntryError {};
+    static bool                            renameNameError {};
+    static std::optional<PlayerListEntry>  renameEntry {};
+    static std::optional<PlayerListEntry>  removeEntry {};
+    static std::optional<PlayerListDigest> pendingScrollTo {};
+    static std::optional<PlayerId>         cachedTargetId {};
+    static std::optional<PlayerListDigest> cachedTargetDigest {};
+    static ImVec2                          addPopupSize {};
+    static ImVec2                          renamePopupSize {};
+    static ImVec2                          removePopupSize {};
+
+    auto defaultLabel = [&list]()
+    {
+        return std::format("Player {}", list.entries().size() + 1);
+    };
+
+    auto entries = list.entries();
+
+    ImGui::TextDisabled("Manual entries override the normal hide/show rules.");
+
+    const auto targetId = unpc::getTargetPlayerId();
+    if (targetId != cachedTargetId)
+    {
+        cachedTargetId     = targetId;
+        cachedTargetDigest = targetId ? list.digestFor(*targetId) : std::nullopt;
+    }
+    const auto& targetDigest = cachedTargetDigest;
+    bool        targetInList = false;
+    if (targetDigest)
+    {
+        targetInList = std::any_of(entries.begin(),
+                                   entries.end(),
+                                   [&](const PlayerListEntry& entry)
+                                   {
+                                       return entry.id == *targetDigest;
+                                   });
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (targetId.has_value() ? 1.0f : 0.5f));
+    const bool addTargetClicked = ui::button("Add Targeted Player");
+    ImGui::PopStyleVar();
+    if (addTargetClicked && targetId && !targetInList)
+    {
+        addTargetId           = *targetId;
+        const auto targetName = unpc::getTargetPlayerName();
+        if (targetName && !targetName->empty())
+        {
+            snprintf(addNameBuffer, sizeof(addNameBuffer), "%s", targetName->c_str());
+        }
+        else
+        {
+            snprintf(addNameBuffer, sizeof(addNameBuffer), "%s", defaultLabel().c_str());
+        }
+        addNameError  = false;
+        addEntryError = false;
+        ImGui::OpenPopup("Add Player Entry");
+    }
+    ui::tooltip(targetId ? "Add the current target to the list as hidden" : "Target another player first");
+
+    const WindowBounds addBounds = currentWindowBounds();
+    positionNextPopupInBounds(addBounds, addPopupSize);
+    if (ImGui::BeginPopupModal(
+            "Add Player Entry", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        addPopupSize = ImGui::GetWindowSize();
+        if (!addTargetId)
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            ImGui::TextUnformatted("Entry name");
+            if (ImGui::IsWindowAppearing())
+            {
+                ImGui::SetKeyboardFocusHere();
+            }
+
+            ImGui::PushItemWidth(220.0f);
+            bool confirm = ImGui::InputText(
+                "##addPlayerEntry", addNameBuffer, std::size(addNameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::IsItemEdited())
+            {
+                addNameError  = false;
+                addEntryError = false;
+            }
+            ImGui::PopItemWidth();
+
+            if (addNameError)
+            {
+                ImGui::TextColored({0.9f, 0.35f, 0.35f, 1.0f}, "%s", "Enter a name");
+            }
+            else if (addEntryError)
+            {
+                ImGui::TextColored({0.9f, 0.35f, 0.35f, 1.0f}, "%s", "Unable to add player");
+            }
+            ImGui::Spacing();
+            if (ImGui::Button("Add", ImVec2(90.0f, 0.0f)))
+            {
+                confirm = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(90.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                addTargetId.reset();
+                ImGui::CloseCurrentPopup();
+            }
+
+            if (confirm)
+            {
+                if (addNameBuffer[0] == '\0')
+                {
+                    addNameError = true;
+                }
+                else if (addTargetId)
+                {
+                    if (list.addEntry(*addTargetId, addNameBuffer, PlayerListAction::Hide, true, false))
+                    {
+                        list.save();
+                        pendingScrollTo = list.digestFor(*addTargetId);
+                        addTargetId.reset();
+                        addEntryError = false;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    else
+                    {
+                        addEntryError = true;
+                    }
+                }
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    bool openRename = false;
+    bool openRemove = false;
+
+    if (entries.empty())
+    {
+        ImGui::TextDisabled("No custom entries yet.");
+    }
+    else
+    {
+        ImGuiWindow* scrollWindow = ImGui::GetCurrentWindow();
+        if (ImGui::BeginTable("##playerListTable",
+                              5,
+                              ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg,
+                              ImVec2(ui::labelOffset + ui::fieldWidth, 0.0f)))
+        {
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 62.0f);
+            ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 42.0f);
+            ImGui::TableSetupColumn("Nametag", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 124.0f);
+            ImGui::TableHeadersRow();
+
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                const auto entry             = entries[i];
+                const bool shouldScrollToRow = pendingScrollTo && entry.id == *pendingScrollTo;
+                ImGui::TableNextRow();
+                if (targetDigest && entry.id == *targetDigest)
+                {
+                    // Blue-tinted selection so it stays distinct from the emerald action buttons.
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                                           ImGui::GetColorU32(ImVec4(0.18f, 0.42f, 0.62f, 0.55f)));
+                }
+                ImGui::PushID(static_cast<int>(i));
+
+                ImGui::TableSetColumnIndex(0);
+                const float rowTop = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().CellPadding.y;
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(entry.label.c_str());
+
+                ImGui::TableSetColumnIndex(1);
+                const bool  isHidden   = entry.action == PlayerListAction::Hide;
+                const char* actionText = isHidden ? "Hide" : "Show";
+                if (ImGui::Button(actionText, ImVec2(56.0f, 0.0f)))
+                {
+                    const auto next = isHidden ? PlayerListAction::Show : PlayerListAction::Hide;
+                    if (list.updateEntry(entry.id, entry.label, next, entry.applyToOwned, entry.applyToNameTag))
+                    {
+                        list.save();
+                    }
+                }
+                ui::tooltip("Click to toggle between Hide and Always Show");
+
+                ImGui::TableSetColumnIndex(2);
+                bool applyToOwned = entry.applyToOwned;
+                if (ImGui::Checkbox("##owned", &applyToOwned))
+                {
+                    if (list.updateEntry(entry.id, entry.label, entry.action, applyToOwned, entry.applyToNameTag))
+                    {
+                        list.save();
+                    }
+                }
+                ui::tooltip("Also apply to this player's pets, clones, minis, etc.");
+
+                ImGui::TableSetColumnIndex(3);
+                bool applyToNameTag = entry.applyToNameTag;
+                if (ImGui::Checkbox("##nametag", &applyToNameTag))
+                {
+                    if (list.updateEntry(entry.id, entry.label, entry.action, entry.applyToOwned, applyToNameTag))
+                    {
+                        list.save();
+                    }
+                }
+                ui::tooltip("Also apply Hide/Show to this player's nametag.");
+
+                ImGui::TableSetColumnIndex(4);
+                if (ImGui::Button("Rename", ImVec2(58.0f, 0.0f)))
+                {
+                    renameEntry = entry;
+                    snprintf(renameBuffer, sizeof(renameBuffer), "%s", entry.label.c_str());
+                    renameNameError = false;
+                    openRename      = true;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("Remove", ImVec2(58.0f, 0.0f)))
+                {
+                    removeEntry = entry;
+                    openRemove  = true;
+                }
+
+                if (shouldScrollToRow)
+                {
+                    const float rowBottom = rowTop + ImGui::GetFrameHeight() + ImGui::GetStyle().CellPadding.y * 2.0f;
+                    ImGui::ScrollToBringRectIntoView(scrollWindow,
+                                                     ImRect(ImVec2(scrollWindow->InnerRect.Min.x, rowTop),
+                                                            ImVec2(scrollWindow->InnerRect.Max.x, rowBottom)));
+                    pendingScrollTo.reset();
+                }
+
+                ImGui::PopID();
+            }
+
+            ImGui::EndTable();
+        }
+    }
+
+    if (openRename)
+    {
+        ImGui::OpenPopup("Rename Player Entry");
+    }
+    if (openRemove)
+    {
+        ImGui::OpenPopup("Remove Player Entry");
+    }
+
+    const WindowBounds renameBounds = currentWindowBounds();
+    positionNextPopupInBounds(renameBounds, renamePopupSize);
+    if (ImGui::BeginPopupModal(
+            "Rename Player Entry", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        renamePopupSize = ImGui::GetWindowSize();
+        ImGui::TextUnformatted("Entry name");
+        if (ImGui::IsWindowAppearing())
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
+
+        ImGui::PushItemWidth(220.0f);
+        bool confirm = ImGui::InputText(
+            "##renamePlayerEntry", renameBuffer, std::size(renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited())
+        {
+            renameNameError = false;
+        }
+        ImGui::PopItemWidth();
+
+        if (renameNameError)
+        {
+            ImGui::TextColored({0.9f, 0.35f, 0.35f, 1.0f}, "%s", "Enter a name");
+        }
+
+        ImGui::Spacing();
+        if (ImGui::Button("Rename", ImVec2(90.0f, 0.0f)))
+        {
+            confirm = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(90.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            renameEntry.reset();
+            ImGui::CloseCurrentPopup();
+        }
+
+        if (confirm)
+        {
+            if (renameBuffer[0] == '\0')
+            {
+                renameNameError = true;
+            }
+            else if (renameEntry)
+            {
+                if (list.updateEntry(renameEntry->id,
+                                     renameBuffer,
+                                     renameEntry->action,
+                                     renameEntry->applyToOwned,
+                                     renameEntry->applyToNameTag))
+                {
+                    list.save();
+                }
+                renameEntry.reset();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+
+        ImGui::EndPopup();
+    }
+
+    const WindowBounds removeBounds = currentWindowBounds();
+    positionNextPopupInBounds(removeBounds, removePopupSize);
+    if (ImGui::BeginPopupModal(
+            "Remove Player Entry", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        removePopupSize = ImGui::GetWindowSize();
+        if (removeEntry)
+        {
+            ImGui::TextWrapped("Remove \"%s\" from the custom player list?", removeEntry->label.c_str());
+            ImGui::Spacing();
+            if (ImGui::Button("Remove", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
+            {
+                if (list.removeEntry(removeEntry->id))
+                {
+                    list.save();
+                }
+                removeEntry.reset();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                removeEntry.reset();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        else
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void ui::renderOptions()
 {
     if (!unpc::settings || !unpc::settings->loaded())
@@ -1432,18 +1789,24 @@ void ui::renderOptions()
 
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlags(4)))
+            if (ImGui::BeginTabItem("Players", nullptr, tabFlags(4)))
             {
                 markTabActive(4);
+                renderPlayerListTab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlags(5)))
+            {
+                markTabActive(5);
                 hotkeysTabActive = true;
                 // Fill the available tab height with a scrollable list.
                 unpc::hotkeyManager.renderHotkeys(ImGui::GetContentRegionAvail().y);
                 ImGui::EndTabItem();
             }
 #ifndef BUILDING_ON_GITHUB
-            if (ImGui::BeginTabItem("Developer", nullptr, tabFlags(5)))
+            if (ImGui::BeginTabItem("Developer", nullptr, tabFlags(6)))
             {
-                markTabActive(5);
+                markTabActive(6);
                 re::debugMenu();
 
                 ImGui::Spacing();

@@ -13,6 +13,7 @@ It also includes optional filters for hiding players, player-owned characters, a
 - Always show your current target.
 - Filter unhidden NPCs by rank, attackable state, and distance.
 - Hide players and player-owned characters by relationship (blocked, party/squad, guild, friends, strangers), combat state, instance state, or off-screen status.
+- Manually curate players to always hide or always show from the dedicated **Players** tab, with editable names and optional matching for player-owned characters and nametags.
 - Hide nametags, with an option to temporarily reveal them while holding `Alt`.
 - Limit visible characters by per-category counts.
 - Per-profile configuration and configurable hotkeys saved between sessions.
@@ -69,6 +70,8 @@ There are four different ways to use UnhideNPCs; only follow one of them.
 Hotkeys are saved at `<game folder>/addons/UnhideNPCs/hotkeys.json`.
 
 Settings are saved at `<game folder>/addons/UnhideNPCs/settings.json`.
+
+The curated player list is saved separately at `<game folder>/addons/UnhideNPCs/player-list.json`. Raw player IDs are never stored; entries contain only keyed digests and your editable labels.
 
 ## License
 

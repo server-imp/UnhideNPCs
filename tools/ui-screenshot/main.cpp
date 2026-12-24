@@ -23,7 +23,7 @@
 namespace
 {
     constexpr const char* kWindowTitle = "UnhideNPCs [ ALT+SHIFT+U ]";
-    const char* const     kTabs[]      = {"Characters", "Limits", "Nametags", "Misc", "Hotkeys"};
+    const char* const     kTabs[]      = {"Characters", "Limits", "Nametags", "Misc", "Players", "Hotkeys"};
 
     struct Options
     {
@@ -53,7 +53,7 @@ namespace
                   << "Renders the real UnhideNPCs ImGui overlay off-screen and writes PNG screenshot(s).\n\n"
                   << "Options:\n"
                   << "  -o, --output PATH       Output PNG path (default: unhidenpcs-ui.png)\n"
-                  << "  -t, --tab NAME          Tab to show: Characters, Limits, Nametags, Misc, Hotkeys\n"
+                  << "  -t, --tab NAME          Tab to show: Characters, Limits, Nametags, Misc, Players, Hotkeys\n"
                   << "                          (default: Characters)\n"
                   << "      --all-tabs          Render one screenshot per tab\n"
                   << "      --out-dir DIR       Directory for --all-tabs output (default: .)\n"
@@ -336,6 +336,20 @@ namespace
         unpc::settings.emplace(std::filesystem::path {});
         unpc::settings->profile().CharacterPriorityMode.set(1);
         unpc::logger.emplace("UnhideNPCs", std::filesystem::path {});
+
+        unpc::playerList.emplace();
+        PlayerListDigest sampleA {};
+        sampleA[0] = 0x9f;
+        sampleA[1] = 0x2c;
+        sampleA[2] = 0x4a;
+        sampleA[3] = 0x1b;
+        PlayerListDigest sampleB {};
+        sampleB[0] = 0x41;
+        sampleB[1] = 0xab;
+        sampleB[2] = 0x73;
+        sampleB[3] = 0xe8;
+        unpc::playerList->addDigest(sampleA, "Annoying guy", PlayerListAction::Hide, true, true);
+        unpc::playerList->addDigest(sampleB, "Raid friend", PlayerListAction::Show, false, false);
 
         static MumbleLink mumbleLink {};
         std::memset(&mumbleLink, 0, sizeof(mumbleLink));
