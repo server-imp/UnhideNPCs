@@ -31,7 +31,8 @@ This add-on includes an in-game configuration interface.
 >
 > The image below may or may not show an older version of the plugin
 
-<img width="33%" src="https://github.com/user-attachments/assets/97149a03-7e73-4904-92a4-8e85afa4108d" />
+<img width="33%" src="https://github.com/user-attachments/assets/7e8a0c04-3eba-40c8-a452-dd118e9b586d" />
+
 
 ## Installation
 
