@@ -1810,10 +1810,7 @@ void ui::renderOptions()
                 bool loadScreenBoost = settings.LoadScreenBoost.get();
                 bool closeOnEscape   = settings.CloseOnEscape.get();
 
-                if (checkbox("Console",
-                             "##forceConsole",
-                             forceConsole,
-                             settings.ForceConsole.description().c_str()))
+                if (checkbox("Console", "##forceConsole", forceConsole, settings.ForceConsole.description().c_str()))
                 {
                     settings.ForceConsole.set(forceConsole);
                     unpc::logger->setConsole(forceConsole);
@@ -1827,10 +1824,8 @@ void ui::renderOptions()
                     settings.LoadScreenBoost.set(loadScreenBoost);
                 }
 
-                if (checkbox("Esc Close",
-                             "##closeOnEscape",
-                             closeOnEscape,
-                             settings.CloseOnEscape.description().c_str()))
+                if (checkbox(
+                        "Esc Close", "##closeOnEscape", closeOnEscape, settings.CloseOnEscape.description().c_str()))
                 {
                     settings.CloseOnEscape.set(closeOnEscape);
                 }
