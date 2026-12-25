@@ -32,7 +32,7 @@ This add-on includes an in-game configuration interface.
 >
 > The image below may or may not show an older version of the plugin
 
-<img width="45%" src="https://github.com/user-attachments/assets/7e8a0c04-3eba-40c8-a452-dd118e9b586d" />
+<img width="45%" src="https://github.com/user-attachments/assets/52e675dd-a458-4d35-b7dc-a818736d72eb" />
 
 
 ## Installation
