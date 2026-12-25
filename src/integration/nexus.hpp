@@ -21,6 +21,8 @@ namespace nexus
 
     void logCallback(const logging::LogEntry& entry);
 
+    void alertActiveProfile();
+
     void options();
 
     void onLoad(AddonAPI* aApi);

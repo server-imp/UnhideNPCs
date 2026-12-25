@@ -9,6 +9,95 @@ namespace nexus
     AddonDefinition AddonDef {};
     AddonAPI*       APIDefs {};
 
+    namespace
+    {
+        constexpr const char* kContextMenuId    = "QAM_UNHIDENPCS_PROFILES";
+        constexpr size_t      kMaxPendingAlerts = 16;
+
+        bool contextMenuRegistered = false;
+
+        std::mutex              alertMutex;
+        std::deque<std::string> pendingAlerts;
+
+        void queueAlert(std::string message)
+        {
+            std::lock_guard lock(alertMutex);
+            if (pendingAlerts.size() >= kMaxPendingAlerts)
+            {
+                pendingAlerts.pop_front();
+            }
+            pendingAlerts.push_back(std::move(message));
+        }
+
+        void renderAlerts()
+        {
+            if (unpc::mode != unpc::EMode::Nexus || unpc::exit || unpc::stopping)
+            {
+                return;
+            }
+            if (!APIDefs || !APIDefs->UI.SendAlert)
+            {
+                return;
+            }
+
+            std::deque<std::string> alerts;
+            {
+                std::lock_guard lock(alertMutex);
+                alerts.swap(pendingAlerts);
+            }
+
+            for (const auto& alert : alerts)
+            {
+                APIDefs->UI.SendAlert(alert.c_str());
+            }
+        }
+
+        void renderProfileContextMenu()
+        {
+            if (unpc::mode != unpc::EMode::Nexus || unpc::exit || unpc::stopping || !unpc::settings
+                || !unpc::settings->loaded())
+            {
+                return;
+            }
+
+            auto&      profiles = unpc::settings->children();
+            const auto active   = unpc::settings->ActiveProfile.get();
+
+            for (size_t i = 0; i < profiles.size(); ++i)
+            {
+                const bool selected = static_cast<int32_t>(i) == active;
+                if (ImGui::MenuItem(profiles[i]->name().c_str(), nullptr, selected) && !selected)
+                {
+                    unpc::settings->ActiveProfile.set(static_cast<int32_t>(i));
+                    ++re::forceVisibility;
+                    alertActiveProfile();
+                }
+            }
+        }
+
+        void registerProfileContextMenu()
+        {
+            if (unpc::mode != unpc::EMode::Nexus || !APIDefs || !unpc::settings)
+            {
+                return;
+            }
+
+            APIDefs->QuickAccess.AddContextMenu(kContextMenuId, nullptr, renderProfileContextMenu);
+            contextMenuRegistered = true;
+        }
+
+        void unregisterProfileContextMenu()
+        {
+            if (!APIDefs || !contextMenuRegistered)
+            {
+                return;
+            }
+
+            APIDefs->QuickAccess.RemoveContextMenu(kContextMenuId);
+            contextMenuRegistered = false;
+        }
+    } // namespace
+
     bool isNexus()
     {
         if (APIDefs)
@@ -64,6 +153,16 @@ namespace nexus
         APIDefs->Log(level, "UnhideNPCs", entry.message.c_str());
     }
 
+    void alertActiveProfile()
+    {
+        if (unpc::mode != unpc::EMode::Nexus || !APIDefs || !unpc::settings || !unpc::settings->loaded())
+        {
+            return;
+        }
+
+        queueAlert(std::format("Activated profile: {}", unpc::settings->profile().name()));
+    }
+
     void options()
     {
         if (unpc::exit)
@@ -101,9 +200,14 @@ namespace nexus
         ImGui::SetAllocatorFunctions(a, f);
 
         APIDefs->Renderer.Register(ERenderType_OptionsRender, options);
+        APIDefs->Renderer.Register(ERenderType_Render, renderAlerts);
         APIDefs->WndProc.Register(ui::onWndProcNexus);
 
         unpc::start();
+        if (!unpc::exit)
+        {
+            registerProfileContextMenu();
+        }
     }
 
     void onUnload()
@@ -114,7 +218,9 @@ namespace nexus
         }
 
         APIDefs->Renderer.Deregister(options);
+        APIDefs->Renderer.Deregister(renderAlerts);
         APIDefs->WndProc.Deregister(ui::onWndProcNexus);
+        unregisterProfileContextMenu();
 
         unpc::stop();
 

@@ -6,6 +6,11 @@
 
 #include <filesystem>
 
+namespace nexus
+{
+    void alertActiveProfile() {}
+} // namespace nexus
+
 namespace re::gw2
 {
     std::optional<TargetPlayerInfo> getTargetPlayerInfo()

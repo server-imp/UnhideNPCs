@@ -4,6 +4,7 @@
 #include "hook.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "integration/nexus.hpp"
 #include "unpc.hpp"
 
 #include <shellapi.h>
@@ -487,6 +488,7 @@ static void renderProfileOptions()
         unpc::settings->ActiveProfile.set(selected);
         profileOptions.clear();
         ++re::forceVisibility;
+        nexus::alertActiveProfile();
     }
     ImGui::PopItemWidth();
 
@@ -551,6 +553,7 @@ static void renderProfileOptions()
                 unpc::settings->removeProfile(unpc::settings->children()[i]->name());
                 profileOptions.clear();
                 ++re::forceVisibility;
+                nexus::alertActiveProfile();
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -627,6 +630,7 @@ static void renderProfileOptions()
                 {
                     unpc::settings->addProfile(profileNameBuffer);
                     unpc::settings->ActiveProfile.set(static_cast<int32_t>(unpc::settings->children().size()) - 1);
+                    nexus::alertActiveProfile();
                 }
                 else if (active > 0)
                 {

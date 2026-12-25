@@ -143,6 +143,7 @@ static void hotkeyCallback(const std::string& id)
             settings->ActiveProfile.set(idx);
             settings->needSave();
             ++re::forceVisibility;
+            nexus::alertActiveProfile();
         }
     }
 }
