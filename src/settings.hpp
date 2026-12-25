@@ -285,6 +285,11 @@ public:
 
     S(bool, CloseOnEscape, true, "Close the overlay when Escape is pressed");
 
+    S(bool,
+      ConfirmRemovePlayerEntry,
+      true,
+      "Ask for confirmation before removing an entry from the custom player list");
+
     S(float, OverlayFontSize, 14.0f, "The font size used for the overlay")
         .validator(
             [](auto& value)

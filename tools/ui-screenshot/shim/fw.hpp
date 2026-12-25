@@ -80,6 +80,16 @@ namespace memory
             {
                 return true;
             }
+
+            bool enabled() const
+            {
+                return true;
+            }
+
+            bool disable()
+            {
+                return true;
+            }
         };
     } // namespace hooks
 } // namespace memory

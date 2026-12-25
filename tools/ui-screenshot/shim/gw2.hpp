@@ -3,6 +3,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string>
 
 namespace re::gw2
 {
@@ -15,6 +17,15 @@ namespace re::gw2
         ECharacterRankLegendary,
         ECharacterRankMax
     };
+
+    struct TargetPlayerInfo
+    {
+        uint64_t    idHi {};
+        uint64_t    idLo {};
+        std::string name {};
+    };
+
+    std::optional<TargetPlayerInfo> getTargetPlayerInfo();
 } // namespace re::gw2
 
 #endif

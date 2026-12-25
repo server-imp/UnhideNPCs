@@ -473,6 +473,11 @@ void ui::onD3DShutdown(const memory::hooks::D3D11* hk)
 
     if (wndProcHook)
     {
+        if (wndProcHook->enabled() && !wndProcHook->disable())
+        {
+            LOG_WARN("Leaving WndProc hook alive because it could not be drained");
+            return;
+        }
         wndProcHook.reset();
     }
 

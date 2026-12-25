@@ -71,7 +71,7 @@ Hotkeys are saved at `<game folder>/addons/UnhideNPCs/hotkeys.json`.
 
 Settings are saved at `<game folder>/addons/UnhideNPCs/settings.json`.
 
-The curated player list is saved separately at `<game folder>/addons/UnhideNPCs/player-list.json`. Raw player IDs are never stored; entries contain only keyed digests and your editable labels.
+The curated player list is saved separately at `<game folder>/addons/UnhideNPCs/player-list.json`.
 
 ## License
 
@@ -90,4 +90,4 @@ If you encounter issues or have questions, please open an issue in this reposito
 When reporting a problem, include these if relevant:
 
 - Steps to reproduce the issue.
-- Relevant logs from `<game folder>/addons/UnhideNPCs/log.txt`.
+- Relevant logs from `<game folder>/addons/UnhideNPCs/unhidenpcs.log`.

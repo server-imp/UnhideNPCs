@@ -675,7 +675,9 @@ static void renderPlayerListTab()
 
     ImGui::TextDisabled("Manual entries override the normal hide/show rules.");
 
-    const auto targetId = unpc::getTargetPlayerId();
+    const auto targetInfo = re::gw2::getTargetPlayerInfo();
+    const auto targetId =
+        targetInfo ? std::optional<PlayerId>(PlayerId {targetInfo->idHi, targetInfo->idLo}) : std::nullopt;
     if (targetId != cachedTargetId)
     {
         cachedTargetId     = targetId;
@@ -693,13 +695,25 @@ static void renderPlayerListTab()
                                    });
     }
 
+    const auto targetName =
+        targetInfo && !targetInfo->name.empty() ? std::optional<std::string>(targetInfo->name) : std::nullopt;
+    std::string addButtonLabel = "Select A Player";
+    if (targetId)
+    {
+        std::string labelName = targetName ? *targetName : defaultLabel();
+        std::replace(labelName.begin(), labelName.end(), '#', ' ');
+        addButtonLabel = std::format("Add \"{}\"###AddTargetPlayer", labelName);
+    }
+    else
+    {
+        addButtonLabel += "###AddTargetPlayer";
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (targetId.has_value() ? 1.0f : 0.5f));
-    const bool addTargetClicked = ui::button("Add Targeted Player");
+    const bool addTargetClicked = ui::button(addButtonLabel.c_str());
     ImGui::PopStyleVar();
     if (addTargetClicked && targetId && !targetInList)
     {
-        addTargetId           = *targetId;
-        const auto targetName = unpc::getTargetPlayerName();
+        addTargetId = *targetId;
         if (targetName && !targetName->empty())
         {
             snprintf(addNameBuffer, sizeof(addNameBuffer), "%s", targetName->c_str());
@@ -713,6 +727,21 @@ static void renderPlayerListTab()
         ImGui::OpenPopup("Add Player Entry");
     }
     ui::tooltip(targetId ? "Add the current target to the list as hidden" : "Target another player first");
+
+    if (unpc::settings)
+    {
+        bool        confirmRemove = unpc::settings->ConfirmRemovePlayerEntry.get();
+        const auto& style         = ImGui::GetStyle();
+        const float widgetWidth =
+            ImGui::CalcTextSize("Confirm Remove").x + style.ItemInnerSpacing.x + ImGui::GetFrameHeight();
+        const float contentRight = ImGui::GetCursorPosX() + ui::labelOffset + ui::fieldWidth;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), contentRight - widgetWidth));
+        if (ImGui::Checkbox("Confirm Remove", &confirmRemove))
+        {
+            unpc::settings->ConfirmRemovePlayerEntry.set(confirmRemove);
+        }
+        ui::tooltip(unpc::settings->ConfirmRemovePlayerEntry.description().c_str());
+    }
 
     const WindowBounds addBounds = currentWindowBounds();
     positionNextPopupInBounds(addBounds, addPopupSize);
@@ -874,8 +903,15 @@ static void renderPlayerListTab()
                 ImGui::SameLine(0.0f, 4.0f);
                 if (ImGui::Button("Remove", ImVec2(58.0f, 0.0f)))
                 {
-                    removeEntry = entry;
-                    openRemove  = true;
+                    if (!unpc::settings || unpc::settings->ConfirmRemovePlayerEntry.get())
+                    {
+                        removeEntry = entry;
+                        openRemove  = true;
+                    }
+                    else if (list.removeEntry(entry.id))
+                    {
+                        list.save();
+                    }
                 }
 
                 if (shouldScrollToRow)
@@ -1740,75 +1776,6 @@ void ui::renderOptions()
             if (ImGui::BeginTabItem("Misc", nullptr, tabFlags(3)))
             {
                 markTabActive(3);
-                std::vector<CheckboxGroupEntry> entries {};
-                bool forceConsoleChanged {}, loadScreenBoostChanged {}, closeOnEscapeChanged {};
-                bool forceConsole    = settings.ForceConsole.get();
-                bool loadScreenBoost = settings.LoadScreenBoost.get();
-                bool closeOnEscape   = settings.CloseOnEscape.get();
-
-                entries.emplace_back(
-                    "Console", settings.ForceConsole.description().c_str(), &forceConsole, &forceConsoleChanged);
-                entries.emplace_back("Load Boost",
-                                     settings.LoadScreenBoost.description().c_str(),
-                                     &loadScreenBoost,
-                                     &loadScreenBoostChanged);
-                entries.emplace_back(
-                    "Esc Close", settings.CloseOnEscape.description().c_str(), &closeOnEscape, &closeOnEscapeChanged);
-
-                if (checkboxGroup(nullptr, nullptr, entries))
-                {
-                    if (forceConsoleChanged)
-                    {
-                        settings.ForceConsole.set(forceConsole);
-                        unpc::logger->setConsole(forceConsole);
-                    }
-                    if (loadScreenBoostChanged)
-                    {
-                        settings.LoadScreenBoost.set(loadScreenBoost);
-                    }
-                    if (closeOnEscapeChanged)
-                    {
-                        settings.CloseOnEscape.set(closeOnEscape);
-                    }
-                }
-
-                if (unpc::mode == unpc::EMode::Proxy || unpc::mode == unpc::EMode::Injected)
-                {
-                    float overlayFontSize = settings.OverlayFontSize.get();
-                    if (sliderFloat("Font Size",
-                                    "##OverlayFontSize",
-                                    overlayFontSize,
-                                    10,
-                                    20,
-                                    "%.0f",
-                                    settings.OverlayFontSize.description().c_str()))
-                    {
-                        settings.OverlayFontSize.set(std::roundf(overlayFontSize));
-                    }
-                }
-
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Players", nullptr, tabFlags(4)))
-            {
-                markTabActive(4);
-                renderPlayerListTab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlags(5)))
-            {
-                markTabActive(5);
-                hotkeysTabActive = true;
-                // Fill the available tab height with a scrollable list.
-                unpc::hotkeyManager.renderHotkeys(ImGui::GetContentRegionAvail().y);
-                ImGui::EndTabItem();
-            }
-#ifndef BUILDING_ON_GITHUB
-            if (ImGui::BeginTabItem("Developer", nullptr, tabFlags(6)))
-            {
-                markTabActive(6);
-                re::debugMenu();
-
                 ImGui::Spacing();
                 if (ImGui::BeginTable("DebugStats",
                                       3,
@@ -1835,10 +1802,78 @@ void ui::renderOptions()
                     Row("Mounts", unpc::numMountsVisible, unpc::numMountsCulled);
                     Row("Owned", unpc::numPlayerOwnedVisible, unpc::numPlayerOwnedCulled);
                     Row("NPCs", unpc::numNPCVisible, unpc::numNPCCulled);
+                    Row("Nametags", unpc::numNameTagsVisible, unpc::numNameTagsCulled);
 
                     ImGui::EndTable();
                 }
+                bool forceConsole    = settings.ForceConsole.get();
+                bool loadScreenBoost = settings.LoadScreenBoost.get();
+                bool closeOnEscape   = settings.CloseOnEscape.get();
+
+                if (checkbox("Console",
+                             "##forceConsole",
+                             forceConsole,
+                             settings.ForceConsole.description().c_str()))
+                {
+                    settings.ForceConsole.set(forceConsole);
+                    unpc::logger->setConsole(forceConsole);
+                }
+
+                if (checkbox("Load Boost",
+                             "##loadScreenBoost",
+                             loadScreenBoost,
+                             settings.LoadScreenBoost.description().c_str()))
+                {
+                    settings.LoadScreenBoost.set(loadScreenBoost);
+                }
+
+                if (checkbox("Esc Close",
+                             "##closeOnEscape",
+                             closeOnEscape,
+                             settings.CloseOnEscape.description().c_str()))
+                {
+                    settings.CloseOnEscape.set(closeOnEscape);
+                }
+
+                if (unpc::mode == unpc::EMode::Proxy || unpc::mode == unpc::EMode::Injected)
+                {
+                    float overlayFontSize = settings.OverlayFontSize.get();
+                    if (sliderFloat("Font Size",
+                                    "##OverlayFontSize",
+                                    overlayFontSize,
+                                    10,
+                                    20,
+                                    "%.0f",
+                                    settings.OverlayFontSize.description().c_str()))
+                    {
+                        settings.OverlayFontSize.set(std::roundf(overlayFontSize));
+                    }
+                }
+
                 ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Players", nullptr, tabFlags(4)))
+            {
+                markTabActive(4);
+                renderPlayerListTab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlags(5)))
+            {
+                markTabActive(5);
+                hotkeysTabActive = true;
+                // Fill the available tab height with a scrollable list.
+                unpc::hotkeyManager.renderHotkeys(ImGui::GetContentRegionAvail().y);
+                ImGui::EndTabItem();
+            }
+#ifndef BUILDING_ON_GITHUB
+            if (ImGui::BeginTabItem("Developer", nullptr, tabFlags(6)))
+            {
+                markTabActive(6);
+                re::debugMenu();
+
                 ImGui::EndTabItem();
             }
 #endif // BUILDING_ON_GITHUB

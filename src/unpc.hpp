@@ -50,6 +50,8 @@ namespace unpc
     extern uint32_t numPlayerOwnedCulled;
     extern uint32_t numNPCVisible;
     extern uint32_t numNPCCulled;
+    extern uint32_t numNameTagsVisible;
+    extern uint32_t numNameTagsCulled;
 
     struct DebugRenderEntry
     {

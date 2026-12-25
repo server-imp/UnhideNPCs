@@ -41,6 +41,8 @@ uint32_t unpc::numPlayerOwnedVisible {};
 uint32_t unpc::numPlayerOwnedCulled {};
 uint32_t unpc::numNPCVisible {};
 uint32_t unpc::numNPCCulled {};
+uint32_t unpc::numNameTagsVisible {};
+uint32_t unpc::numNameTagsCulled {};
 
 DebugRenderEntry::DebugRenderEntry(vec2 screenPos, bool isHidden, const char* text)
     : screenPos(screenPos), isHidden(isHidden), text(text)
@@ -177,6 +179,27 @@ static void initializeHotkeys()
     hotkeyManager.load();
 }
 
+static bool checkGameBuild()
+{
+    static std::atomic<uint32_t> loggedGameBuild {};
+    if (!mumbleLink)
+    {
+        return false;
+    }
+
+    const auto buildId = mumbleLink->getContext().buildId;
+    if (buildId == 0)
+    {
+        return false;
+    }
+
+    if (loggedGameBuild.exchange(buildId, std::memory_order_acq_rel) != buildId)
+    {
+        LOG_INFO("Game build: {}", buildId);
+    }
+    return true;
+}
+
 static bool initialize()
 {
     if (!mumbleLink)
@@ -188,6 +211,10 @@ static bool initialize()
             return false;
         }
     }
+
+    // MumbleLink may be mapped before the game has populated its context; if
+    // the build id is not available yet, onHookTick retries once it is.
+    checkGameBuild();
 
     settings.emplace(std::filesystem::current_path() / "addons" / "UnhideNPCs" / "settings.json");
     if (!settings->loaded())
@@ -227,7 +254,7 @@ static bool initialize()
         LOG_ERR("Unable to find \"Gw2-64.exe\", using fallback module: \"{}\"", game.name());
     }
 
-    if (!re::initializeHooks(game))
+    if (!re::initializeHooks(game) || !re::enableHooks())
     {
         return false;
     }
@@ -250,15 +277,7 @@ void unpc::onHookTick()
         return;
     }
 
-    static std::atomic<uint32_t> loggedGameBuild {};
-    if (mumbleLink)
-    {
-        const auto buildId = mumbleLink->getContext().buildId;
-        if (buildId != 0 && loggedGameBuild.exchange(buildId, std::memory_order_acq_rel) != buildId)
-        {
-            LOG_INFO("Game build: {}", buildId);
-        }
-    }
+    checkGameBuild();
 
     hotkeyManager.update();
     settings->save();
@@ -310,7 +329,7 @@ void unpc::start()
 {
     const auto start = std::chrono::high_resolution_clock::now();
 
-    if (settings && logger && re::lodManagerUpdateHook)
+    if (settings && logger && re::lodManagerUpdateHook && re::lodManagerUpdateHook->enabled())
     {
         return;
     }
@@ -370,71 +389,55 @@ void unpc::start()
     LOG_INFO("Started in {}ms", duration);
 }
 
-static bool waitForInFlight(const std::atomic_uint32_t& counter, const char* name)
-{
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
-    while (counter.load(std::memory_order_acquire) != 0 && std::chrono::steady_clock::now() < deadline)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-
-    if (counter.load(std::memory_order_acquire) != 0)
-    {
-        LOG_WARN("Timed out waiting for {} hook to finish", name);
-        return false;
-    }
-
-    return true;
-}
-
 void unpc::stop()
 {
     LOG_INFO("Stopping");
 
+    const bool lodHookEnabled = re::lodManagerUpdateHook && re::lodManagerUpdateHook->enabled();
+
     // invalidate character states so that the game will apply its own settings
-    ++re::forceInvalidate;
+    if (lodHookEnabled)
+    {
+        ++re::forceInvalidate;
+    }
     stopping.store(true, std::memory_order_release);
 
-    const auto invalidationDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
-    while (re::forceInvalidate.load(std::memory_order_acquire) > 0
-           && std::chrono::steady_clock::now() < invalidationDeadline)
+    if (lodHookEnabled)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+        const auto invalidationDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
+        while (re::forceInvalidate.load(std::memory_order_acquire) > 0
+               && std::chrono::steady_clock::now() < invalidationDeadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
 
-    if (re::forceInvalidate.exchange(0, std::memory_order_acq_rel) > 0)
-    {
-        LOG_WARN("Timed out waiting for character invalidation");
+        if (re::forceInvalidate.exchange(0, std::memory_order_acq_rel) > 0)
+        {
+            LOG_WARN("Timed out waiting for character invalidation");
+        }
     }
 
     if (ui::d3dHook)
     {
-        ui::d3dHook.reset();
-    }
-
-    if (re::lodManagerUpdateHook)
-    {
-        if (re::lodManagerUpdateHook->enabled())
+        auto* hook = ui::d3dHook->get();
+        if (!hook->enabled() || hook->disable())
         {
-            re::lodManagerUpdateHook->disable();
-            waitForInFlight(re::lodManagerUpdateHookInFlight, "LOD manager update");
+            ui::d3dHook.reset();
+        }
+        else
+        {
+            LOG_WARN("Leaving D3D11 hook object alive because its hooks could not be drained");
         }
     }
 
-    if (re::worldToScreenHook)
+    if (re::disableHooks())
     {
-        if (re::worldToScreenHook->enabled())
-        {
-            re::worldToScreenHook->disable();
-        }
-
-        waitForInFlight(re::worldToScreenHookInFlight, "world to screen");
+        MH_Uninitialize();
     }
-
-    re::shutdownCameraUnregisterHook();
-    re::shutdownNameTagHook();
-
-    MH_Uninitialize();
+    else
+    {
+        LOG_WARN("Skipping MinHook shutdown because one or more hooks are still in flight");
+    }
 
     if (mode == EMode::Nexus)
     {

@@ -6,6 +6,14 @@
 
 #include <filesystem>
 
+namespace re::gw2
+{
+    std::optional<TargetPlayerInfo> getTargetPlayerInfo()
+    {
+        return std::nullopt;
+    }
+} // namespace re::gw2
+
 namespace unpc
 {
     std::atomic_bool nexusPresent {};
@@ -35,6 +43,8 @@ namespace unpc
     uint32_t numPlayerOwnedCulled {};
     uint32_t numNPCVisible {};
     uint32_t numNPCCulled {};
+    uint32_t numNameTagsVisible {};
+    uint32_t numNameTagsCulled {};
 
     std::shared_mutex             debugRenderMutex {};
     std::vector<DebugRenderEntry> debugRenderEntries {};
