@@ -1,7 +1,5 @@
 #include "hotkey.hpp"
 
-#include <iomanip>
-
 #include "fw.hpp"
 #include "nlohmann/json.hpp"
 
@@ -9,24 +7,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Hotkey, vkCode, ctrl, shift, alt)
 
 void HotkeyManager::save()
 {
-    const std::filesystem::path dir = _filePath.parent_path();
-    if (!exists(dir))
-    {
-        create_directories(dir);
-    }
-
-    std::ofstream file(_filePath);
-    if (!file.is_open())
-    {
-        LOG_ERR("Failed to open {} for writing", _filePath.string());
-        return;
-    }
+    // Not retried on failure, this is called every tick. The next change tries again.
+    _needSave = false;
 
     const nlohmann::json json = _hotkeys;
 
-    file << std::setw(4) << json << '\n';
-
-    _needSave = false;
+    util::writeFileAtomic(_filePath, json.dump(4) + '\n');
 }
 
 void HotkeyManager::load()
@@ -43,10 +29,19 @@ void HotkeyManager::load()
         return;
     }
 
-    nlohmann::json json;
-    file >> json;
+    std::vector<std::pair<std::string, Hotkey>> hotkeys {};
+    try
+    {
+        hotkeys = nlohmann::json::parse(file).get<decltype(hotkeys)>();
+    }
+    catch (const std::exception& e)
+    {
+        LOG_ERR("Failed to load hotkeys, using defaults: {}", e.what());
+        file.close();
+        util::backupFile(_filePath);
+        return;
+    }
 
-    std::vector<std::pair<std::string, Hotkey>> hotkeys = json;
     for (auto& [id, hotkey] : hotkeys)
     {
         const auto hk = getHotkey(id);
