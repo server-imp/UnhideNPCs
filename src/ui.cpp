@@ -467,7 +467,7 @@ bool ui::onD3DStarted(const memory::hooks::D3D11* hk)
     return true;
 }
 
-void ui::onD3DShutdown(const memory::hooks::D3D11* hk)
+bool ui::onD3DShutdown(const memory::hooks::D3D11* hk)
 {
     LOG_DBG("OnD3DShutdown");
 
@@ -475,13 +475,14 @@ void ui::onD3DShutdown(const memory::hooks::D3D11* hk)
     {
         if (wndProcHook->enabled() && !wndProcHook->disable())
         {
-            LOG_WARN("Leaving WndProc hook alive because it could not be drained");
-            return;
+            LOG_WARN("Leaving WndProc hook alive because it could not be removed");
+            return false;
         }
-        wndProcHook.reset();
+        // The object itself is destroyed by unpc::stop(), once no thread can be inside of it.
     }
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+    return true;
 }

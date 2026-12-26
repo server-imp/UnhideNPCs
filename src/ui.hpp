@@ -71,7 +71,7 @@ namespace ui
 
     bool onD3DStarted(const memory::hooks::D3D11* hk);
 
-    void onD3DShutdown(const memory::hooks::D3D11* hk);
+    bool onD3DShutdown(const memory::hooks::D3D11* hk);
 } // namespace ui
 
 #endif // UNHIDENPCS_UI_HPP

@@ -28,6 +28,8 @@ namespace unpc
     extern std::atomic_bool injected;
     extern std::atomic_bool exit;
     extern std::atomic_bool stopping;
+    // Set if stop() could not finish safely: the module stays mapped until the game exits.
+    extern std::atomic_bool pinned;
 
     extern std::optional<logging::Logger> logger;
     extern std::optional<Settings>        settings;
@@ -86,7 +88,10 @@ namespace unpc
 
     void start();
 
-    void stop();
+    // Returns true if everything was torn down and the module can be unloaded. Otherwise all state
+    // that may still be in use is kept alive and the module is pinned, so that releasing it is
+    // harmless. Pass false if callbacks of the host are still running.
+    bool stop(bool callbacksDrained = true);
 
     void entrypoint();
 } // namespace unpc

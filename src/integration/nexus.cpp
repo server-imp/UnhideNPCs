@@ -1,6 +1,7 @@
 #include "nexus.hpp"
 #include "../ui.hpp"
 #include "../unpc.hpp"
+#include "callback_gate.hpp"
 #include "imgui.h"
 #include "version.hpp"
 
@@ -31,6 +32,12 @@ namespace nexus
 
         void renderAlerts()
         {
+            const callback_gate::Scope scope;
+            if (!scope)
+            {
+                return;
+            }
+
             if (unpc::mode != unpc::EMode::Nexus || unpc::exit || unpc::stopping)
             {
                 return;
@@ -54,6 +61,12 @@ namespace nexus
 
         void renderProfileContextMenu()
         {
+            const callback_gate::Scope scope;
+            if (!scope)
+            {
+                return;
+            }
+
             if (unpc::mode != unpc::EMode::Nexus || unpc::exit || unpc::stopping || !unpc::settings
                 || !unpc::settings->loaded())
             {
@@ -73,6 +86,17 @@ namespace nexus
                     alertActiveProfile();
                 }
             }
+        }
+
+        UINT onWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+        {
+            const callback_gate::Scope scope;
+            if (!scope)
+            {
+                return msg;
+            }
+
+            return ui::onWndProcNexus(hWnd, msg, wParam, lParam);
         }
 
         void registerProfileContextMenu()
@@ -165,6 +189,12 @@ namespace nexus
 
     void options()
     {
+        const callback_gate::Scope scope;
+        if (!scope)
+        {
+            return;
+        }
+
         if (unpc::exit)
         {
             return;
@@ -194,6 +224,14 @@ namespace nexus
 
         APIDefs = aApi;
 
+        if (unpc::pinned)
+        {
+            APIDefs->Log(ELogLevel_CRITICAL,
+                         "UnhideNPCs",
+                         "The previous unload did not finish cleanly, restart the game to load the addon again.");
+            return;
+        }
+
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(aApi->ImguiContext));
         const auto a = reinterpret_cast<void* (*)(size_t, void*)>(reinterpret_cast<std::uintptr_t>(aApi->ImguiMalloc));
         const auto f = reinterpret_cast<void (*)(void*, void*)>(reinterpret_cast<std::uintptr_t>(aApi->ImguiFree));
@@ -201,11 +239,12 @@ namespace nexus
 
         APIDefs->Renderer.Register(ERenderType_OptionsRender, options);
         APIDefs->Renderer.Register(ERenderType_Render, renderAlerts);
-        APIDefs->WndProc.Register(ui::onWndProcNexus);
+        APIDefs->WndProc.Register(onWndProc);
 
         unpc::start();
         if (!unpc::exit)
         {
+            callback_gate::open();
             registerProfileContextMenu();
         }
     }
@@ -217,14 +256,21 @@ namespace nexus
             return;
         }
 
+        if (unpc::pinned)
+        {
+            return;
+        }
+
+        callback_gate::close();
+
         APIDefs->Renderer.Deregister(options);
         APIDefs->Renderer.Deregister(renderAlerts);
-        APIDefs->WndProc.Deregister(ui::onWndProcNexus);
+        APIDefs->WndProc.Deregister(onWndProc);
         unregisterProfileContextMenu();
 
-        unpc::stop();
-
-        FreeLibrary(unpc::hModule);
+        // Do not free the module here: the reference belongs to Nexus, which releases it itself
+        // after it has dropped its cached callbacks. If it is not safe to unload, stop() pins it.
+        unpc::stop(callback_gate::drain());
     }
 } // namespace nexus
 

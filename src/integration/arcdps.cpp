@@ -1,8 +1,34 @@
 #include "arcdps.hpp"
 #include "../ui.hpp"
 #include "../unpc.hpp"
+#include "callback_gate.hpp"
 #include "imgui.h"
 #include "version.hpp"
+
+namespace
+{
+    void onImGui()
+    {
+        const callback_gate::Scope scope;
+        if (!scope)
+        {
+            return;
+        }
+
+        ui::renderWindow();
+    }
+
+    uintptr_t onWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+    {
+        const callback_gate::Scope scope;
+        if (!scope)
+        {
+            return msg;
+        }
+
+        return ui::onWndProc(hWnd, msg, wParam, lParam);
+    }
+} // namespace
 
 bool isArcDps()
 {
@@ -27,23 +53,29 @@ arcdps_exports* mod_init()
     arc_exports.out_name  = "UnhideNPCs";
     arc_exports.out_build = unpc::version::STRING;
 
-    if (unpc::nexusPresent || unpc::hProxyModule || unpc::injected)
+    if (unpc::nexusPresent || unpc::hProxyModule || unpc::injected || unpc::pinned)
     {
         return &arc_exports;
     }
 
-    arc_exports.imgui        = reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(ui::renderWindow));
-    arc_exports.wnd_nofilter = reinterpret_cast<void*>(ui::onWndProc);
+    arc_exports.imgui        = reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(onImGui));
+    arc_exports.wnd_nofilter = reinterpret_cast<void*>(onWndProc);
 
     unpc::start();
+    if (!unpc::exit)
+    {
+        callback_gate::open();
+    }
     return &arc_exports;
 }
 
 uintptr_t mod_release()
 {
-    if (!unpc::nexusPresent && !unpc::hProxyModule && !unpc::injected)
+    if (!unpc::nexusPresent && !unpc::hProxyModule && !unpc::injected && !unpc::pinned)
     {
-        unpc::stop();
+        callback_gate::close();
+        // If it is not safe to unload, stop() pins the module so that ArcDPS can not unmap it.
+        unpc::stop(callback_gate::drain());
     }
     return 0;
 }

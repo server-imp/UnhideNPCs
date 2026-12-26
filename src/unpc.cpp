@@ -18,6 +18,7 @@ std::atomic_bool               unpc::arcDpsPresent {};
 std::atomic_bool               unpc::injected {};
 std::atomic_bool               unpc::exit {};
 std::atomic_bool               unpc::stopping {};
+std::atomic_bool               unpc::pinned {};
 std::optional<logging::Logger> unpc::logger;
 std::optional<Settings>        unpc::settings;
 std::optional<PlayerList>      unpc::playerList;
@@ -292,6 +293,12 @@ void unpc::onHookTick()
         return;
     }
 
+    // stop() must not miss an overlay that is created while it is running
+    if (stopping)
+    {
+        return;
+    }
+
     const bool loadingScreen = re::isLoadingScreen();
     const bool uiVersion     = mumbleLink && mumbleLink->uiVersion == 2;
 
@@ -334,6 +341,15 @@ void unpc::start()
     {
         return;
     }
+
+    if (pinned)
+    {
+        return;
+    }
+
+    // the module can stay mapped between a stop and the next start
+    unpc::exit     = false;
+    unpc::stopping = false;
 
 #ifdef BUILDING_ON_GITHUB
     auto logLevel = logging::LogLevel::Info;
@@ -390,7 +406,22 @@ void unpc::start()
     LOG_INFO("Started in {}ms", duration);
 }
 
-void unpc::stop()
+// Keeps the module mapped until the process exits.
+static void pinModule()
+{
+    unpc::pinned = true;
+    unpc::exit   = true;
+
+    HMODULE module {};
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            reinterpret_cast<LPCSTR>(&pinModule),
+                            &module))
+    {
+        LOG_ERR("Failed to pin module: {}", GetLastError());
+    }
+}
+
+bool unpc::stop(const bool callbacksDrained)
 {
     LOG_INFO("Stopping");
 
@@ -418,32 +449,52 @@ void unpc::stop()
         }
     }
 
-    if (ui::d3dHook)
+    bool safe = callbacksDrained;
+    if (!callbacksDrained)
+    {
+        LOG_WARN("Host callbacks are still running");
+    }
+
+    // The RE hooks go first: the LOD hook is what creates the overlay.
+    if (!re::disableHooks())
+    {
+        safe = false;
+    }
+
+    // If the LOD hook is still running it may be using d3dHook, leave the overlay alone then.
+    const bool lodHookActive = re::lodManagerUpdateHook && re::lodManagerUpdateHook->enabled();
+    if (!lodHookActive && ui::d3dHook)
     {
         auto* hook = ui::d3dHook->get();
-        if (!hook->enabled() || hook->disable())
+        if ((hook->enabled() && !hook->disable()) || !hook->inactive())
         {
-            ui::d3dHook.reset();
-        }
-        else
-        {
-            LOG_WARN("Leaving D3D11 hook object alive because its hooks could not be drained");
+            LOG_WARN("Overlay hooks could not be removed");
+            safe = false;
         }
     }
 
-    if (re::disableHooks())
+    // Threads can still be entering or leaving a detour without being counted as in flight.
+    if (safe && !waitForQuiescence(reinterpret_cast<const void*>(&pinModule)))
     {
-        MH_Uninitialize();
-    }
-    else
-    {
-        LOG_WARN("Skipping MinHook shutdown because one or more hooks are still in flight");
+        safe = false;
     }
 
-    if (mode == EMode::Nexus)
+    if (logger && mode == EMode::Nexus)
     {
         logger->unregisterCallback(nexus::logCallback);
     }
+
+    if (!safe)
+    {
+        LOG_ERR("Unable to unload safely, staying in memory until the game is restarted");
+        pinModule();
+        return false;
+    }
+
+    // Nothing can reach our code anymore. Destroy the hooks while MinHook is still initialized.
+    ui::wndProcHook.reset();
+    ui::d3dHook.reset();
+    MH_Uninitialize();
 
     settings.reset();
     playerList.reset();
@@ -458,6 +509,7 @@ void unpc::stop()
 
     LOG_INFO("Goodbye");
     logger.reset();
+    return true;
 }
 
 void unpc::entrypoint()
@@ -484,14 +536,11 @@ void unpc::entrypoint()
             stop();
 
             util::closeHandle(hThread);
-            if (!hProxyModule)
-            {
-                FreeLibraryAndExitThread(hModule, 0);
-            }
 
-            // otherwise just free the proxy module(decrease refcount) if we have one and exit the thread
-            util::freeLibrary(hProxyModule);
-            ExitThread(0);
+            // As a proxy this releases the additional reference taken in DllMain. It may be the last
+            // one in either case, so we can not return to our own code afterwards. If stop() failed
+            // the module is pinned and stays mapped.
+            FreeLibraryAndExitThread(hProxyModule ? hProxyModule : hModule, 0);
         },
         nullptr,
         0,

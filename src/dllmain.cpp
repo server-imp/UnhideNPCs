@@ -54,7 +54,10 @@ BOOL APIENTRY DllMain(const HMODULE hModule, const DWORD ulReasonForCall, PVOID)
         // increase refcount, otherwise we might get unloaded prematurely
         if (proxy::check({"dxgi.dll", "midimap.dll", "d3d9.dll"}, unpc::proxyModuleName))
         {
-            if (!GetModuleHandleEx(0, unpc::proxyModuleName.c_str(), &unpc::hProxyModule))
+            // by address, because the system dll of the same name can be loaded as well
+            if (!GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                   reinterpret_cast<LPCSTR>(&isInGameFolder),
+                                   &unpc::hProxyModule))
             {
                 return FALSE;
             }
