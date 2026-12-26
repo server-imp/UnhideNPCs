@@ -338,6 +338,7 @@ public:
     void               addProfile(const std::string& name);
     void               removeProfile(const std::string& name);
     void               renameProfile(const std::string& oldName, const std::string& newName) const;
+    void               resetProfile(const std::string& name);
 };
 
 inline std::unique_ptr<fw::Settings> SettingsProfile::createChild(const std::string& name)
@@ -408,6 +409,33 @@ inline void Settings::removeProfile(const std::string& name)
     if (retireChild(name))
     {
         needSave();
+    }
+}
+
+inline void Settings::resetProfile(const std::string& name)
+{
+    if (name.empty())
+    {
+        return;
+    }
+
+    for (auto* child : childPointers())
+    {
+        if (child->name() != name)
+        {
+            continue;
+        }
+
+        for (auto& setting : child->settings())
+        {
+            std::visit(
+                [](auto&& s)
+                {
+                    s->set(s->defaultValue());
+                },
+                setting);
+        }
+        return;
     }
 }
 

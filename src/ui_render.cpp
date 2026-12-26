@@ -456,6 +456,7 @@ static void renderProfileOptions()
     static bool   profileNameError = false;
     static ImVec2 removePopupSize {};
     static ImVec2 renamePopupSize {};
+    static ImVec2 resetPopupSize {};
     int           selected = unpc::settings->ActiveProfile.get();
 
     if (profileOptions.empty())
@@ -469,10 +470,12 @@ static void renderProfileOptions()
     const float       newWidth          = ImGui::CalcTextSize("New").x + style.FramePadding.x * 2.0f;
     const float       removeWidth       = ImGui::CalcTextSize("Remove").x + style.FramePadding.x * 2.0f;
     const float       renameWidth       = ImGui::CalcTextSize("Rename").x + style.FramePadding.x * 2.0f;
+    const float       resetWidth        = ImGui::CalcTextSize("Reset").x + style.FramePadding.x * 2.0f;
     const float       comboStartX       = initialCursorX + profileLabelWidth + style.ItemSpacing.x;
     const float       rowRightX         = initialCursorX + ui::labelOffset + ui::fieldWidth;
-    const float       comboWidth =
-        std::max(70.0f, rowRightX - comboStartX - newWidth - renameWidth - removeWidth - style.ItemSpacing.x * 3.0f);
+    const float       comboWidth = std::max(70.0f,
+                                            rowRightX - comboStartX - newWidth - renameWidth - removeWidth - resetWidth
+                                                - style.ItemSpacing.x * 4.0f);
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Profile");
@@ -536,6 +539,36 @@ static void renderProfileOptions()
         }
     }
     ui::tooltip(activeProfile > 0 ? "Remove current profile" : "The default profile cannot be removed");
+
+    ImGui::SameLine();
+    if (ImGui::Button("Reset", ImVec2(resetWidth, 0.0f)))
+    {
+        ImGui::OpenPopup("Reset Profile");
+    }
+    ui::tooltip("Reset current profile to default settings");
+
+    const WindowBounds resetBounds = currentWindowBounds();
+    positionNextPopupInBounds(resetBounds, resetPopupSize);
+    if (ImGui::BeginPopupModal("Reset Profile", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+    {
+        resetPopupSize = ImGui::GetWindowSize();
+        const int i    = unpc::settings->ActiveProfile.get();
+        ImGui::TextWrapped("Reset profile \"%s\" to default settings?\nThis cannot be undone.",
+                           unpc::settings->childName(i).c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Reset", ImVec2(resetWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
+        {
+            unpc::settings->resetProfile(unpc::settings->childName(i));
+            ++re::forceVisibility;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(resetWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 
     const WindowBounds removeBounds = currentWindowBounds();
     positionNextPopupInBounds(removeBounds, removePopupSize);
