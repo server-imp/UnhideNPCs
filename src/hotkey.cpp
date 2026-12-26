@@ -99,9 +99,11 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
         }
     }
 
-    if (wParam == VK_ESCAPE && isCapturing())
+    std::unique_lock lock(_mutex);
+
+    if (wParam == VK_ESCAPE && !_hotkeyCapturing.empty())
     {
-        stopCapturing(false); // cancel the capture, keep the previous binding
+        stopCapturingLocked(false); // cancel the capture, keep the previous binding
         return 0;
     }
 
@@ -168,6 +170,7 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
         return 0;
     }
 
+    std::vector<std::string> triggered;
     for (auto& [id, hotkey] : _hotkeys)
     {
         if (hotkey.vkCode == 0)
@@ -195,6 +198,13 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
             continue;
         }
 
+        triggered.push_back(id);
+    }
+
+    // The callbacks call back into this class
+    lock.unlock();
+    for (const auto& id : triggered)
+    {
         triggerCallbacks(id);
     }
 
@@ -208,6 +218,8 @@ void HotkeyManager::setRequiredWndClassName(const std::string& className)
 
 void HotkeyManager::registerHotkey(const std::string& id, const std::string& label)
 {
+    std::lock_guard lock(_mutex);
+
     if (getHotkey(id))
     {
         LOG_WARN("Hotkey \"{}\" already registered", id);
@@ -219,6 +231,8 @@ void HotkeyManager::registerHotkey(const std::string& id, const std::string& lab
 
 void HotkeyManager::unregisterHotkey(const std::string& id)
 {
+    std::lock_guard lock(_mutex);
+
     _hotkeys.erase(std::remove_if(_hotkeys.begin(),
                                   _hotkeys.end(),
                                   [&](const auto& pair)
@@ -243,16 +257,19 @@ void HotkeyManager::registerCallback(const std::function<void(const std::string&
 
 void HotkeyManager::update()
 {
-    if (_needSave)
     {
-        save();
+        std::lock_guard lock(_mutex);
+        if (!_needSave)
+        {
+            return;
+        }
     }
+
+    save();
 }
 
 void HotkeyManager::renderHotkey(const std::string& id, Hotkey& hotkey)
 {
-    std::lock_guard lock(_mutex);
-
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
     const bool capturing = _hotkeyCapturing == id;
@@ -265,7 +282,7 @@ void HotkeyManager::renderHotkey(const std::string& id, Hotkey& hotkey)
     {
         if (ImGui::Button("Cancel", ImVec2(-FLT_MIN, 0)))
         {
-            stopCapturing(false); // keep the previous binding
+            stopCapturingLocked(false); // keep the previous binding
         }
         ui::tooltip("Cancel capturing, keep the previous binding");
     }
@@ -316,6 +333,8 @@ void HotkeyManager::renderHotkey(const std::string& id, Hotkey& hotkey)
 
 void HotkeyManager::renderHotkeys(const float height)
 {
+    std::lock_guard lock(_mutex);
+
     if (ImGui::BeginTable("hotkey_table",
                           3,
                           ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_ScrollY,
@@ -335,6 +354,12 @@ void HotkeyManager::renderHotkeys(const float height)
 
 void HotkeyManager::stopCapturing(const bool clearHotkey)
 {
+    std::lock_guard lock(_mutex);
+    stopCapturingLocked(clearHotkey);
+}
+
+void HotkeyManager::stopCapturingLocked(const bool clearHotkey)
+{
     if (!_hotkeyCapturing.empty())
     {
         if (clearHotkey)
@@ -353,6 +378,7 @@ void HotkeyManager::stopCapturing(const bool clearHotkey)
 
 bool HotkeyManager::isCapturing() const
 {
+    std::lock_guard lock(_mutex);
     return !_hotkeyCapturing.empty();
 }
 

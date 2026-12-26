@@ -38,7 +38,14 @@ private:
     std::filesystem::path _filePath;
     bool                  _needSave = false;
 
-    std::mutex _mutex {};
+    // Key presses arrive on the game's window thread, rendering happens on another one. Guards all
+    // of the above except for the callbacks, which are only registered during startup.
+    mutable std::mutex _mutex {};
+
+    // These require _mutex to be held.
+    void                  renderHotkey(const std::string& id, Hotkey& hotkey);
+    void                  stopCapturingLocked(bool clearHotkey);
+    [[nodiscard]] Hotkey* getHotkey(const std::string& id);
 
     bool isHotkeyPressed(Hotkey& hotkey) const;
 
@@ -47,17 +54,15 @@ public:
 
     uintptr_t onWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void                  setRequiredWndClassName(const std::string& className);
-    void                  registerHotkey(const std::string& id, const std::string& label);
-    void                  unregisterHotkey(const std::string& id);
-    void                  triggerCallbacks(const std::string& id) const;
-    void                  registerCallback(const std::function<void(const std::string&)>& callback);
-    void                  update();
-    void                  renderHotkey(const std::string& id, Hotkey& hotkey);
-    void                  renderHotkeys(float height = 150.0f);
-    void                  stopCapturing(bool clearHotkey = false);
-    [[nodiscard]] bool    isCapturing() const;
-    [[nodiscard]] Hotkey* getHotkey(const std::string& id);
+    void               setRequiredWndClassName(const std::string& className);
+    void               registerHotkey(const std::string& id, const std::string& label);
+    void               unregisterHotkey(const std::string& id);
+    void               triggerCallbacks(const std::string& id) const;
+    void               registerCallback(const std::function<void(const std::string&)>& callback);
+    void               update();
+    void               renderHotkeys(float height = 150.0f);
+    void               stopCapturing(bool clearHotkey = false);
+    [[nodiscard]] bool isCapturing() const;
 
     void save();
     void load();

@@ -324,7 +324,7 @@ public:
         .validator(
             [&](auto& value)
             {
-                if (value < 0 || value >= _children.size())
+                if (value < 0 || value >= static_cast<int32_t>(childCount()))
                 {
                     value = 0;
                 }
@@ -352,7 +352,9 @@ inline std::unique_ptr<fw::Settings> Settings::createChild(const std::string& na
 
 inline SettingsProfile& Settings::profile() const
 {
-    const auto idx = ActiveProfile.get() % _children.size();
+    // The reference stays valid even if another thread removes the profile, see retireChild().
+    std::lock_guard lock(_childrenMutex);
+    const auto      idx = ActiveProfile.get() % _children.size();
     return *dynamic_cast<SettingsProfile*>(_children[idx].get());
 }
 
@@ -373,7 +375,7 @@ inline Settings::Settings(const std::filesystem::path& filePath) : fw::Settings(
 
 inline bool Settings::profileExists(const std::string& name) const
 {
-    for (const auto& child : _children)
+    for (const auto* child : childPointers())
     {
         if (child->name() == name)
         {
@@ -392,7 +394,7 @@ inline void Settings::addProfile(const std::string& name)
 
     auto child = createChild(name);
     child->copyValuesFrom(profile());
-    _children.push_back(std::move(child));
+    appendChild(std::move(child));
     needSave();
 }
 
@@ -403,14 +405,9 @@ inline void Settings::removeProfile(const std::string& name)
         return;
     }
 
-    for (size_t i = 0; i < _children.size(); ++i)
+    if (retireChild(name))
     {
-        if (_children[i]->name() == name)
-        {
-            _children.erase(_children.begin() + static_cast<ptrdiff_t>(i));
-            needSave();
-            break;
-        }
+        needSave();
     }
 }
 
@@ -426,7 +423,7 @@ inline void Settings::renameProfile(const std::string& oldName, const std::strin
         return;
     }
 
-    for (const auto& child : _children)
+    for (auto* child : childPointers())
     {
         if (child->name() == oldName)
         {

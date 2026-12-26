@@ -73,13 +73,13 @@ namespace nexus
                 return;
             }
 
-            auto&      profiles = unpc::settings->children();
+            const auto profiles = unpc::settings->childNames();
             const auto active   = unpc::settings->ActiveProfile.get();
 
             for (size_t i = 0; i < profiles.size(); ++i)
             {
                 const bool selected = static_cast<int32_t>(i) == active;
-                if (ImGui::MenuItem(profiles[i]->name().c_str(), nullptr, selected) && !selected)
+                if (ImGui::MenuItem(profiles[i].c_str(), nullptr, selected) && !selected)
                 {
                     unpc::settings->ActiveProfile.set(static_cast<int32_t>(i));
                     ++re::forceVisibility;

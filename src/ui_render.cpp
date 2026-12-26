@@ -447,7 +447,7 @@ static const char* instanceModes[] = {"Always On", "Disabled in instances", "Ins
 
 static const char* characterPriorityModes[] = {"Original", "Custom"};
 
-static std::vector<const char*> profileOptions {};
+static std::vector<std::string> profileOptions {};
 
 static void renderProfileOptions()
 {
@@ -460,10 +460,7 @@ static void renderProfileOptions()
 
     if (profileOptions.empty())
     {
-        for (const auto& child : unpc::settings->children())
-        {
-            profileOptions.push_back(child->name().c_str());
-        }
+        profileOptions = unpc::settings->childNames();
     }
 
     const ImGuiStyle& style             = ImGui::GetStyle();
@@ -483,7 +480,13 @@ static void renderProfileOptions()
     ImGui::SameLine();
 
     ImGui::PushItemWidth(comboWidth);
-    if (ImGui::Combo("##profile", &selected, profileOptions.data(), static_cast<int>(profileOptions.size())))
+    std::vector<const char*> profileNames;
+    profileNames.reserve(profileOptions.size());
+    for (const auto& name : profileOptions)
+    {
+        profileNames.push_back(name.c_str());
+    }
+    if (ImGui::Combo("##profile", &selected, profileNames.data(), static_cast<int>(profileNames.size())))
     {
         unpc::settings->ActiveProfile.set(selected);
         profileOptions.clear();
@@ -516,9 +519,7 @@ static void renderProfileOptions()
     {
         if (activeProfile > 0)
         {
-            strcpy_s(profileNameBuffer,
-                     sizeof(profileNameBuffer),
-                     unpc::settings->children()[activeProfile]->name().c_str());
+            strcpy_s(profileNameBuffer, sizeof(profileNameBuffer), unpc::settings->childName(activeProfile).c_str());
             profileNameIsNew = false;
             profileNameError = false;
             ImGui::OpenPopup("Rename Profile");
@@ -544,13 +545,12 @@ static void renderProfileOptions()
         const int i     = unpc::settings->ActiveProfile.get();
         if (i > 0)
         {
-            ImGui::TextWrapped("Remove profile \"%s\"?\nThis cannot be undone.",
-                               unpc::settings->children()[i]->name().c_str());
+            ImGui::TextWrapped("Remove profile \"%s\"?\nThis cannot be undone.", unpc::settings->childName(i).c_str());
             ImGui::Spacing();
             if (ImGui::Button("Remove", ImVec2(removeWidth + 20.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
             {
                 unpc::settings->ActiveProfile.set(i - 1);
-                unpc::settings->removeProfile(unpc::settings->children()[i]->name());
+                unpc::settings->removeProfile(unpc::settings->childName(i));
                 profileOptions.clear();
                 ++re::forceVisibility;
                 nexus::alertActiveProfile();
@@ -615,7 +615,7 @@ static void renderProfileOptions()
                 }
                 else if (active > 0)
                 {
-                    const auto& oldName = unpc::settings->children()[active]->name();
+                    const auto oldName = unpc::settings->childName(active);
                     valid = oldName == profileNameBuffer || !unpc::settings->profileExists(profileNameBuffer);
                 }
             }
@@ -629,12 +629,12 @@ static void renderProfileOptions()
                 if (profileNameIsNew)
                 {
                     unpc::settings->addProfile(profileNameBuffer);
-                    unpc::settings->ActiveProfile.set(static_cast<int32_t>(unpc::settings->children().size()) - 1);
+                    unpc::settings->ActiveProfile.set(static_cast<int32_t>(unpc::settings->childCount()) - 1);
                     nexus::alertActiveProfile();
                 }
                 else if (active > 0)
                 {
-                    unpc::settings->renameProfile(unpc::settings->children()[active]->name(), profileNameBuffer);
+                    unpc::settings->renameProfile(unpc::settings->childName(active), profileNameBuffer);
                 }
                 profileOptions.clear();
                 ++re::forceVisibility;

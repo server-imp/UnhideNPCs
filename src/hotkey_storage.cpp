@@ -7,10 +7,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Hotkey, vkCode, ctrl, shift, alt)
 
 void HotkeyManager::save()
 {
-    // Not retried on failure, this is called every tick. The next change tries again.
-    _needSave = false;
-
-    const nlohmann::json json = _hotkeys;
+    nlohmann::json json;
+    {
+        std::lock_guard lock(_mutex);
+        // Not retried on failure, this is called every tick. The next change tries again.
+        _needSave = false;
+        json      = _hotkeys;
+    }
 
     util::writeFileAtomic(_filePath, json.dump(4) + '\n');
 }
@@ -42,6 +45,7 @@ void HotkeyManager::load()
         return;
     }
 
+    std::lock_guard lock(_mutex);
     for (auto& [id, hotkey] : hotkeys)
     {
         const auto hk = getHotkey(id);

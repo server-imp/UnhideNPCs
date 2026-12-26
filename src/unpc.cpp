@@ -135,7 +135,7 @@ static void hotkeyCallback(const std::string& id)
     {
         auto idx = settings->ActiveProfile.get();
         ++idx;
-        if (idx >= static_cast<int>(settings->children().size()))
+        if (idx >= static_cast<int>(settings->childCount()))
         {
             idx = 0;
         }

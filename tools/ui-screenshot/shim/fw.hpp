@@ -196,6 +196,7 @@ namespace fw
         std::vector<SettingVariant>            _settings {};
         std::vector<std::unique_ptr<Settings>> _children {};
 
+        mutable std::mutex    _childrenMutex {};
         std::mutex            _mutex {};
         bool                  _needSave = false;
         bool                  _loaded   = false;
@@ -218,6 +219,31 @@ namespace fw
             T&   ref = *ptr;
             _children.emplace_back(std::move(ptr));
             return ref;
+        }
+
+        void appendChild(std::unique_ptr<Settings> child)
+        {
+            _children.push_back(std::move(child));
+        }
+
+        bool retireChild(const std::string& name)
+        {
+            return std::erase_if(_children,
+                                 [&](const auto& child)
+                                 {
+                                     return child->name() == name;
+                                 })
+                 > 0;
+        }
+
+        [[nodiscard]] std::vector<Settings*> childPointers() const
+        {
+            std::vector<Settings*> result;
+            for (const auto& child : _children)
+            {
+                result.push_back(child.get());
+            }
+            return result;
         }
 
         virtual std::unique_ptr<Settings> createChild(const std::string& name)
@@ -265,7 +291,7 @@ namespace fw
             return _loaded;
         }
 
-        [[nodiscard]] const std::string& name() const
+        [[nodiscard]] std::string name() const
         {
             return _name;
         }
@@ -280,9 +306,24 @@ namespace fw
             return _settings;
         }
 
-        std::vector<std::unique_ptr<Settings>>& children()
+        [[nodiscard]] size_t childCount() const
         {
-            return _children;
+            return _children.size();
+        }
+
+        [[nodiscard]] std::string childName(const size_t index) const
+        {
+            return index < _children.size() ? _children[index]->name() : std::string {};
+        }
+
+        [[nodiscard]] std::vector<std::string> childNames() const
+        {
+            std::vector<std::string> result;
+            for (const auto& child : _children)
+            {
+                result.push_back(child->name());
+            }
+            return result;
         }
     };
 } // namespace fw
