@@ -73,6 +73,7 @@ using WCHAR     = wchar_t;
 #define VK_PAUSE            0x13
 #define VK_CAPITAL          0x14
 #define VK_ESCAPE           0x1B
+#define VK_F4               0x73
 #define VK_SPACE            0x20
 #define VK_END              0x23
 #define VK_HOME             0x24

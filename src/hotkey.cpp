@@ -73,7 +73,8 @@ HotkeyManager::HotkeyManager(const std::string& requiredWndClassName, std::files
 
 uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wParam, const LPARAM lParam)
 {
-    if (msg != WM_KEYDOWN)
+    // key presses while Alt is held (and F10) arrive as WM_SYSKEYDOWN
+    if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN)
     {
         return msg;
     }
@@ -137,6 +138,12 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
     const bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     const bool alt   = (GetKeyState(VK_MENU) & 0x8000) != 0;
+
+    // never take Alt+F4 away from the game
+    if (alt && vkCode == VK_F4)
+    {
+        return msg;
+    }
 
     if (!_hotkeyCapturing.empty())
     {
