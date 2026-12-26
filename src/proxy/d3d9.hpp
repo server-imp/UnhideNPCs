@@ -12,7 +12,7 @@
 #pragma comment(linker, "/export:D3DPERF_SetRegion=C:\\Windows\\System32\\d3d9.D3DPERF_SetRegion")
 #pragma comment(linker, "/export:DebugSetLevel=C:\\Windows\\System32\\d3d9.DebugSetLevel")
 #pragma comment(linker, "/export:DebugSetMute=C:\\Windows\\System32\\d3d9.DebugSetMute")
-#pragma comment(linker  "/export:Direct3D9EnableMaximizedWindowedModeShim=C:\\Windows\\System32\\d3d9.Direct3D9EnableMaximizedWindowedModeShim")
+#pragma comment(linker, "/export:Direct3D9EnableMaximizedWindowedModeShim=C:\\Windows\\System32\\d3d9.Direct3D9EnableMaximizedWindowedModeShim")
 #pragma comment(linker, "/export:Direct3DCreate9=C:\\Windows\\System32\\d3d9.Direct3DCreate9")
 #pragma comment(linker, "/export:Direct3DCreate9Ex=C:\\Windows\\System32\\d3d9.Direct3DCreate9Ex")
 #pragma comment(linker, "/export:Direct3DCreate9On12=C:\\Windows\\System32\\d3d9.Direct3DCreate9On12")
