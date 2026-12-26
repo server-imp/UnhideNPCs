@@ -2,6 +2,7 @@
 #include "backends/imgui_impl_win32.h"
 #include "hotkey.hpp"
 #include "imgui.h"
+#include "ui_input.hpp"
 #include "unpc.hpp"
 
 #include <filesystem>
@@ -124,7 +125,22 @@ void ImGui_ImplWin32_Shutdown() {}
 
 void ImGui_ImplWin32_NewFrame() {}
 
-LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM)
+// The preview tool feeds ImGui directly and receives no window messages.
+namespace ui::input
 {
-    return 0;
-}
+    bool onWndProc(HWND, UINT, WPARAM, LPARAM)
+    {
+        return false;
+    }
+
+    bool wantsKeyboard()
+    {
+        return false;
+    }
+
+    void replay() {}
+
+    void publish() {}
+
+    void reset() {}
+} // namespace ui::input

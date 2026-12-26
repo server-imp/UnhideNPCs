@@ -3,6 +3,7 @@
 #include "fw.hpp"
 #include "imgui.h"
 #include "ui.hpp"
+#include "ui_input.hpp"
 #include "unpc.hpp"
 
 std::string Hotkey::toString() const
@@ -90,13 +91,9 @@ uintptr_t HotkeyManager::onWndProc(HWND hWnd, const UINT msg, const WPARAM wPara
         return msg;
     }
 
-    if (ImGui::GetCurrentContext())
+    if (ui::input::wantsKeyboard())
     {
-        const auto& io = ImGui::GetIO();
-        if (io.WantCaptureKeyboard || io.WantTextInput)
-        {
-            return msg;
-        }
+        return msg;
     }
 
     std::unique_lock lock(_mutex);

@@ -152,6 +152,7 @@ set(UNPC_IMGUI_SOURCES
         src/integration/arcdps.cpp
         src/integration/nexus.cpp
         src/ui.cpp
+        src/ui_input.cpp
         src/ui_render.cpp
         ${UNPC_RE_SOURCE_DIR}/src/debug.cpp
 )

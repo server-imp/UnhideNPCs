@@ -5,6 +5,7 @@
 #include "backends/imgui_impl_win32.h"
 #include "hook.hpp"
 #include "imgui.h"
+#include "ui_input.hpp"
 #include "unpc.hpp"
 
 #include <shellapi.h>
@@ -147,8 +148,6 @@ bool ui::wasComboPressed(const std::initializer_list<int>& combo)
     return wasKeyPressed(*(combo.end() - 1));
 }
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
-
 uintptr_t ui::onWndProc(const HWND hWnd, const UINT msg, const WPARAM wParam, const LPARAM lParam)
 {
     if (unpc::exit)
@@ -157,11 +156,6 @@ uintptr_t ui::onWndProc(const HWND hWnd, const UINT msg, const WPARAM wParam, co
     }
 
     if (!unpc::settings)
-    {
-        return msg;
-    }
-
-    if (!ImGui::GetCurrentContext())
     {
         return msg;
     }
@@ -215,64 +209,8 @@ uintptr_t ui::onWndProc(const HWND hWnd, const UINT msg, const WPARAM wParam, co
             break;
         }
     }
-    auto& io = ImGui::GetIO();
 
-    if (msg == WM_MOUSEMOVE)
-    {
-        io.MousePos = ImVec2 {static_cast<float>(LOWORD(lParam)), static_cast<float>(HIWORD(lParam))};
-    }
-
-    if (io.WantCaptureMouse)
-    {
-        switch (msg)
-        {
-        case WM_LBUTTONDOWN:
-        case WM_LBUTTONDBLCLK:
-        case WM_RBUTTONDOWN:
-        case WM_RBUTTONDBLCLK:
-        case WM_MBUTTONDOWN:
-        case WM_MBUTTONDBLCLK:
-        case WM_XBUTTONDOWN:
-        case WM_XBUTTONDBLCLK:
-        case WM_LBUTTONUP:
-        case WM_RBUTTONUP:
-        case WM_MBUTTONUP:
-        case WM_XBUTTONUP:
-        case WM_MOUSEWHEEL:
-        case WM_MOUSEHWHEEL:
-        case WM_SETCURSOR:
-            ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
-            return 0;
-        default:
-            break;
-        }
-    }
-
-    if (io.WantCaptureKeyboard || io.WantTextInput)
-    {
-        switch (msg)
-        {
-        case WM_KEYDOWN:
-        case WM_SYSKEYDOWN:
-        case WM_CHAR:
-        case WM_SYSCHAR:
-            ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
-            if (io.WantTextInput)
-            {
-                return 0;
-            }
-            break;
-        default:
-            break;
-        }
-    }
-
-    if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
-    {
-        ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
-    }
-
-    return msg;
+    return input::onWndProc(hWnd, msg, wParam, lParam) ? 0 : msg;
 }
 
 u32 ui::onWndProcNexus(const HWND hWnd, const UINT msg, const WPARAM wParam, const LPARAM lParam)
@@ -282,6 +220,8 @@ u32 ui::onWndProcNexus(const HWND hWnd, const UINT msg, const WPARAM wParam, con
 
 void ui::onD3DPresent()
 {
+    input::replay();
+
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
@@ -289,6 +229,7 @@ void ui::onD3DPresent()
     renderWindow();
 
     ImGui::Render();
+    input::publish();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 
@@ -452,6 +393,9 @@ bool ui::onD3DStarted(const memory::hooks::D3D11* hk)
     io.Fonts->Build();
 
     ui::applyTheme();
+
+    input::reset();
+    ctrlDown = false;
 
     wndProcHook.emplace(hk->hWnd());
     wndProcHook->addCallback(onWndProc);
