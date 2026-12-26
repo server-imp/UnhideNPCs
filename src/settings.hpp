@@ -390,7 +390,9 @@ inline void Settings::addProfile(const std::string& name)
         return;
     }
 
-    addChild<SettingsProfile>(this, name);
+    auto child = createChild(name);
+    child->copyValuesFrom(profile());
+    _children.push_back(std::move(child));
     needSave();
 }
 

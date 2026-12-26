@@ -168,6 +168,12 @@ namespace fw
             return _default.load(std::memory_order_relaxed);
         }
 
+        // Copies only the value: does not validate, save or trigger the change callback.
+        void copyValueFrom(const Setting& other)
+        {
+            _value.store(other.get(), std::memory_order_relaxed);
+        }
+
         Setting& onChanged(const OnSettingChangedFn callback)
         {
             _onChanged = callback;
@@ -232,6 +238,27 @@ namespace fw
         void save(bool = false) {}
 
         void load() {}
+
+        void copyValuesFrom(const Settings& other)
+        {
+            for (auto& setting : _settings)
+            {
+                std::visit(
+                    [&other](auto& target)
+                    {
+                        for (const auto& candidate : other._settings)
+                        {
+                            const auto* source = std::get_if<std::decay_t<decltype(target)>>(&candidate);
+                            if (source && (*source)->name() == target->name())
+                            {
+                                target->copyValueFrom(**source);
+                                return;
+                            }
+                        }
+                    },
+                    setting);
+            }
+        }
 
         [[nodiscard]] bool loaded() const
         {
