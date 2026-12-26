@@ -332,16 +332,56 @@ void HotkeyManager::renderHotkeys(const float height)
 {
     std::lock_guard lock(_mutex);
 
+    static char filter[128] {};
+
+    const float initialCursorX = ImGui::GetCursorPosX();
+    const float filterHeight   = ImGui::GetFrameHeightWithSpacing();
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Filter");
+    ui::tooltip("Filter hotkeys by name or description");
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(initialCursorX + ui::labelOffset);
+    ImGui::PushItemWidth(ui::fieldWidth);
+    ImGui::InputTextWithHint("##hotkeyFilter", "Search hotkeys", filter, std::size(filter));
+    ImGui::PopItemWidth();
+
+    std::string query = filter;
+    std::transform(query.begin(),
+                   query.end(),
+                   query.begin(),
+                   [](const unsigned char c)
+                   {
+                       return static_cast<char>(std::tolower(c));
+                   });
+
+    const float tableHeight = std::max(80.0f, height - filterHeight);
+
     if (ImGui::BeginTable("hotkey_table",
                           3,
                           ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_ScrollY,
-                          ImVec2(ui::labelOffset + ui::fieldWidth, height)))
+                          ImVec2(ui::labelOffset + ui::fieldWidth, tableHeight)))
     {
         ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Button", ImGuiTableColumnFlags_WidthFixed, ui::fieldWidth);
         ImGui::TableSetupColumn("Reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         for (auto& [id, hotkey] : _hotkeys)
         {
+            if (!query.empty())
+            {
+                std::string haystack = id + " " + hotkey.label;
+                std::transform(haystack.begin(),
+                               haystack.end(),
+                               haystack.begin(),
+                               [](const unsigned char c)
+                               {
+                                   return static_cast<char>(std::tolower(c));
+                               });
+                if (haystack.find(query) == std::string::npos)
+                {
+                    continue;
+                }
+            }
             ImGui::TableNextRow();
             renderHotkey(id, hotkey);
         }
