@@ -36,6 +36,8 @@ void ui::renderWindow()
         return;
     }
 
+    LOG_THREAD("rendering (window)");
+
     bool       open       = unpc::settings->OverlayOpen.get();
     const bool startState = open;
 
@@ -159,6 +161,8 @@ uintptr_t ui::onWndProc(const HWND hWnd, const UINT msg, const WPARAM wParam, co
     {
         return msg;
     }
+
+    LOG_THREAD("window messages");
 
     if (!unpc::hotkeyManager.onWndProc(hWnd, msg, wParam, lParam))
     {

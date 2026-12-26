@@ -47,6 +47,8 @@ namespace nexus
                 return;
             }
 
+            LOG_THREAD("rendering (Nexus)");
+
             std::deque<std::string> alerts;
             {
                 std::lock_guard lock(alertMutex);

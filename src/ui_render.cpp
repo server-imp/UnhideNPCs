@@ -1041,6 +1041,8 @@ static void renderPlayerListTab()
 
 void ui::renderOptions()
 {
+    LOG_THREAD("rendering (options)");
+
     if (!unpc::settings || !unpc::settings->loaded())
     {
         return;
