@@ -143,17 +143,74 @@ public:
 
     S(bool, HideNameTagsPlayerOwned, false, "Hide nametags for player-owned characters.");
 
+    S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.");
+
+    S(bool, HideNameTagsBlockedPlayers, false, "Hide nametags for blocked players.");
+
+    S(bool, HideNameTagsBlockedPlayerOwned, false, "Hide nametags for characters owned by blocked players.");
+
+    S(bool, HideNameTagsNonGroupPlayers, false, "Hide nametags for players who are not in your party or squad.");
+
+    S(bool,
+      HideNameTagsNonGroupPlayerOwned,
+      false,
+      "Hide nametags for characters owned by players who are not in your party or squad.");
+
     S(bool,
       HideNameTagsStrangers,
       false,
-      "Hide nametags for players and player-owned characters of strangers (not friends, active guild, party, "
-      "or squad).");
+      "Hide nametags for stranger players (not friends, active guild, party, or squad).");
 
-    S(bool, HideNameTagsNPCs, false, "Hide nametags for NPCs.");
+    S(bool,
+      HideNameTagsStrangersPlayerOwned,
+      false,
+      "Hide nametags for characters owned by strangers (not friends, active guild, party, or squad).");
+
+    S(bool, HideNameTagsNonGuildPlayers, false, "Hide nametags for players who are not active guild members.");
+
+    S(bool,
+      HideNameTagsNonGuildPlayerOwned,
+      false,
+      "Hide nametags for characters owned by players who are not active guild members.");
+
+    S(bool, HideNameTagsNonFriendsPlayers, false, "Hide nametags for players who are not friends.");
+
+    S(bool,
+      HideNameTagsNonFriendsPlayerOwned,
+      false,
+      "Hide nametags for characters owned by players who are not friends.");
 
     S(bool, HideNameTagsAltUnhide, false, "Temporarily unhide nametags while holding Alt.");
 
-    S(int32_t, MaxNameTags, 0, "Maximum number of player and player-owned nametags to show. (0=unlimited)")
+    S(int32_t, MaxPlayerNameTags, 0, "Maximum number of player nametags to show. (0=unlimited)")
+        .validator(
+            [](auto& value)
+            {
+                if (value < 0)
+                {
+                    value = 0;
+                }
+                else if (value > 500)
+                {
+                    value = 500;
+                }
+            });
+
+    S(int32_t, MaxPlayerOwnedNameTags, 0, "Maximum number of player-owned nametags to show. (0=unlimited)")
+        .validator(
+            [](auto& value)
+            {
+                if (value < 0)
+                {
+                    value = 0;
+                }
+                else if (value > 500)
+                {
+                    value = 500;
+                }
+            });
+
+    S(int32_t, MaxNpcNameTags, 0, "Maximum number of NPC nametags to show. (0=unlimited)")
         .validator(
             [](auto& value)
             {

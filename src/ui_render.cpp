@@ -1725,47 +1725,26 @@ void ui::renderOptions()
             if (ImGui::BeginTabItem("Nametags", nullptr, tabFlags(2)))
             {
                 markTabActive(2);
-                bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {}, hideNameTagsPlayersChanged {},
-                    hideNameTagsPlayerOwnedChanged {}, hideNameTagsStrangersChanged {}, hideNameTagsNPCsChanged {},
+                bool hideNameTagsHiddenOnlyChanged {}, hideNameTagsCombatOnlyChanged {},
                     hideNameTagsAltUnhideChanged {};
-                bool hideNameTagsHiddenOnly  = profile.HideNameTagsHiddenOnly.get();
-                bool hideNameTagsCombatOnly  = profile.HideNameTagsCombatOnly.get();
-                bool hideNameTagsPlayers     = profile.HideNameTagsPlayers.get();
-                bool hideNameTagsPlayerOwned = profile.HideNameTagsPlayerOwned.get();
-                bool hideNameTagsStrangers   = profile.HideNameTagsStrangers.get();
-                bool hideNameTagsNPCs        = profile.HideNameTagsNPCs.get();
-                bool hideNameTagsAltUnhide   = profile.HideNameTagsAltUnhide.get();
+                bool hideNameTagsHiddenOnly = profile.HideNameTagsHiddenOnly.get();
+                bool hideNameTagsCombatOnly = profile.HideNameTagsCombatOnly.get();
+                bool hideNameTagsAltUnhide  = profile.HideNameTagsAltUnhide.get();
                 if (checkboxGroup("Nametags",
                                   "Hide nametags for the selected characters",
                                   std::vector<CheckboxGroupEntry> {
                                       {"Hidden Only",
                                        profile.HideNameTagsHiddenOnly.description().c_str(),
                                        &hideNameTagsHiddenOnly,
-                                       &hideNameTagsHiddenOnlyChanged },
+                                       &hideNameTagsHiddenOnlyChanged},
                                       {"Combat Only",
                                        profile.HideNameTagsCombatOnly.description().c_str(),
                                        &hideNameTagsCombatOnly,
-                                       &hideNameTagsCombatOnlyChanged },
-                                      {    "Players",
-                                       profile.HideNameTagsPlayers.description().c_str(),
-                                       &hideNameTagsPlayers,
-                                       &hideNameTagsPlayersChanged    },
-                                      {      "Owned",
-                                       profile.HideNameTagsPlayerOwned.description().c_str(),
-                                       &hideNameTagsPlayerOwned,
-                                       &hideNameTagsPlayerOwnedChanged},
-                                      {  "Strangers",
-                                       profile.HideNameTagsStrangers.description().c_str(),
-                                       &hideNameTagsStrangers,
-                                       &hideNameTagsStrangersChanged  },
-                                      {       "NPCs",
-                                       profile.HideNameTagsNPCs.description().c_str(),
-                                       &hideNameTagsNPCs,
-                                       &hideNameTagsNPCsChanged       },
+                                       &hideNameTagsCombatOnlyChanged},
                                       { "Alt Unhide",
                                        profile.HideNameTagsAltUnhide.description().c_str(),
                                        &hideNameTagsAltUnhide,
-                                       &hideNameTagsAltUnhideChanged  }
+                                       &hideNameTagsAltUnhideChanged }
                 }))
                 {
                     if (hideNameTagsHiddenOnlyChanged)
@@ -1776,38 +1755,121 @@ void ui::renderOptions()
                     {
                         profile.HideNameTagsCombatOnly.set(hideNameTagsCombatOnly);
                     }
-                    if (hideNameTagsPlayersChanged)
-                    {
-                        profile.HideNameTagsPlayers.set(hideNameTagsPlayers);
-                    }
-                    if (hideNameTagsPlayerOwnedChanged)
-                    {
-                        profile.HideNameTagsPlayerOwned.set(hideNameTagsPlayerOwned);
-                    }
-                    if (hideNameTagsStrangersChanged)
-                    {
-                        profile.HideNameTagsStrangers.set(hideNameTagsStrangers);
-                    }
-                    if (hideNameTagsNPCsChanged)
-                    {
-                        profile.HideNameTagsNPCs.set(hideNameTagsNPCs);
-                    }
                     if (hideNameTagsAltUnhideChanged)
                     {
                         profile.HideNameTagsAltUnhide.set(hideNameTagsAltUnhide);
                     }
                 }
 
-                int32_t maxNameTags = profile.MaxNameTags.get();
-                if (sliderInt("Max Nametags",
-                              "##MaxNameTags",
-                              maxNameTags,
+                ImGui::Spacing();
+                if (ImGui::BeginTable("##hideNameTagMatrix",
+                                      4,
+                                      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg,
+                                      ImVec2(ui::labelOffset + ui::fieldWidth, 0.0f)))
+                {
+                    ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthStretch, 1.8f);
+                    ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("Player-Owned", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+                    ImGui::TableSetupColumn("NPCs", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+                    ImGui::TableHeadersRow();
+
+                    auto renderCell = [](const char* id, auto* setting)
+                    {
+                        if (!setting)
+                        {
+                            ImGui::TextDisabled("-");
+                            return;
+                        }
+
+                        bool value = setting->get();
+                        if (ImGui::Checkbox(id, &value))
+                        {
+                            setting->set(value);
+                        }
+                        ui::tooltip(setting->description().c_str());
+                    };
+
+                    auto renderRuleRow =
+                        [&](const char* rule, auto* playersSetting, auto* ownedSetting, auto* npcSetting)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::PushID(rule);
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextUnformatted(rule);
+
+                        ImGui::TableSetColumnIndex(1);
+                        renderCell("##players", playersSetting);
+
+                        ImGui::TableSetColumnIndex(2);
+                        renderCell("##owned", ownedSetting);
+
+                        ImGui::TableSetColumnIndex(3);
+                        renderCell("##npcs", npcSetting);
+                        ImGui::PopID();
+                    };
+
+                    renderRuleRow("All",
+                                  &profile.HideNameTagsPlayers,
+                                  &profile.HideNameTagsPlayerOwned,
+                                  &profile.HideNameTagsNPCs);
+                    renderRuleRow("Blocked",
+                                  &profile.HideNameTagsBlockedPlayers,
+                                  &profile.HideNameTagsBlockedPlayerOwned,
+                                  static_cast<fw::Setting<bool>*>(nullptr));
+                    renderRuleRow("Non-Group",
+                                  &profile.HideNameTagsNonGroupPlayers,
+                                  &profile.HideNameTagsNonGroupPlayerOwned,
+                                  static_cast<fw::Setting<bool>*>(nullptr));
+                    renderRuleRow("Strangers",
+                                  &profile.HideNameTagsStrangers,
+                                  &profile.HideNameTagsStrangersPlayerOwned,
+                                  static_cast<fw::Setting<bool>*>(nullptr));
+                    renderRuleRow("Non-Guild",
+                                  &profile.HideNameTagsNonGuildPlayers,
+                                  &profile.HideNameTagsNonGuildPlayerOwned,
+                                  static_cast<fw::Setting<bool>*>(nullptr));
+                    renderRuleRow("Non-Friends",
+                                  &profile.HideNameTagsNonFriendsPlayers,
+                                  &profile.HideNameTagsNonFriendsPlayerOwned,
+                                  static_cast<fw::Setting<bool>*>(nullptr));
+
+                    ImGui::EndTable();
+                }
+
+                int32_t maxPlayerNameTags = profile.MaxPlayerNameTags.get();
+                if (sliderInt("Max Player Nametags",
+                              "##MaxPlayerNameTags",
+                              maxPlayerNameTags,
                               0,
                               500,
-                              maxNameTags == 0 ? "Unlimited" : "%d",
-                              profile.MaxNameTags.description().c_str()))
+                              maxPlayerNameTags == 0 ? "Unlimited" : "%d",
+                              profile.MaxPlayerNameTags.description().c_str()))
                 {
-                    profile.MaxNameTags.set(maxNameTags);
+                    profile.MaxPlayerNameTags.set(maxPlayerNameTags);
+                }
+
+                int32_t maxPlayerOwnedNameTags = profile.MaxPlayerOwnedNameTags.get();
+                if (sliderInt("Max Owned Nametags",
+                              "##MaxPlayerOwnedNameTags",
+                              maxPlayerOwnedNameTags,
+                              0,
+                              500,
+                              maxPlayerOwnedNameTags == 0 ? "Unlimited" : "%d",
+                              profile.MaxPlayerOwnedNameTags.description().c_str()))
+                {
+                    profile.MaxPlayerOwnedNameTags.set(maxPlayerOwnedNameTags);
+                }
+
+                int32_t maxNpcNameTags = profile.MaxNpcNameTags.get();
+                if (sliderInt("Max NPC Nametags",
+                              "##MaxNpcNameTags",
+                              maxNpcNameTags,
+                              0,
+                              500,
+                              maxNpcNameTags == 0 ? "Unlimited" : "%d",
+                              profile.MaxNpcNameTags.description().c_str()))
+                {
+                    profile.MaxNpcNameTags.set(maxNpcNameTags);
                 }
 
                 ImGui::EndTabItem();
