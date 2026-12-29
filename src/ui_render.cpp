@@ -1931,6 +1931,18 @@ void ui::renderOptions()
                     settings.CloseOnEscape.set(closeOnEscape);
                 }
 
+                if (unpc::mode == unpc::EMode::Nexus)
+                {
+                    bool disableQuickAccess = settings.DisableNexusQuickAccessMenu.get();
+                    if (checkbox("Disable Quick Access",
+                                 "##disableNexusQuickAccessMenu",
+                                 disableQuickAccess,
+                                 settings.DisableNexusQuickAccessMenu.description().c_str()))
+                    {
+                        settings.DisableNexusQuickAccessMenu.set(disableQuickAccess);
+                    }
+                }
+
                 if (unpc::mode == unpc::EMode::Proxy || unpc::mode == unpc::EMode::Injected)
                 {
                     float overlayFontSize = settings.OverlayFontSize.get();
