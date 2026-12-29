@@ -10,6 +10,8 @@
 namespace nexus
 {
     void alertActiveProfile() {}
+
+    void updateQuickAccessMenu() {}
 } // namespace nexus
 
 namespace re::gw2

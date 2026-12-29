@@ -103,7 +103,7 @@ namespace nexus
 
         void registerProfileContextMenu()
         {
-            if (unpc::mode != unpc::EMode::Nexus || !APIDefs || !unpc::settings)
+            if (contextMenuRegistered || unpc::mode != unpc::EMode::Nexus || !APIDefs || !unpc::settings)
             {
                 return;
             }
@@ -189,6 +189,24 @@ namespace nexus
         queueAlert(std::format("Activated profile: {}", unpc::settings->profile().name()));
     }
 
+    void updateQuickAccessMenu()
+    {
+        if (unpc::mode != unpc::EMode::Nexus || unpc::exit || unpc::stopping || !APIDefs || !unpc::settings
+            || !unpc::settings->loaded())
+        {
+            return;
+        }
+
+        if (unpc::settings->DisableNexusQuickAccessMenu.get())
+        {
+            unregisterProfileContextMenu();
+        }
+        else
+        {
+            registerProfileContextMenu();
+        }
+    }
+
     void options()
     {
         const callback_gate::Scope scope;
@@ -247,7 +265,7 @@ namespace nexus
         if (!unpc::exit)
         {
             callback_gate::open();
-            registerProfileContextMenu();
+            updateQuickAccessMenu();
         }
     }
 

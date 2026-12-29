@@ -23,6 +23,8 @@ namespace nexus
 
     void alertActiveProfile();
 
+    void updateQuickAccessMenu();
+
     void options();
 
     void onLoad(AddonAPI* aApi);

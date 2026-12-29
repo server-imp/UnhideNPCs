@@ -11,6 +11,16 @@ inline void forceInvisibility([[maybe_unused]] fw::SettingRefVariant& setting)
     ++re::forceInvisibility;
 }
 
+namespace nexus
+{
+    void updateQuickAccessMenu();
+}
+
+inline void updateNexusQuickAccessMenu([[maybe_unused]] fw::SettingRefVariant& setting)
+{
+    nexus::updateQuickAccessMenu();
+}
+
 #ifdef BUILDING_ON_GITHUB
 inline constexpr int32_t kSettingsTabCount = 6; // Characters, Limits, Nametags, Misc, Players, Hotkeys
 #else
@@ -341,6 +351,9 @@ public:
       "characters for a bit after loading.");
 
     S(bool, CloseOnEscape, true, "Close the overlay when Escape is pressed");
+
+    S(bool, DisableNexusQuickAccessMenu, false, "Do not add the profile switcher to the Nexus Quick Access menu.")
+        .onChanged(updateNexusQuickAccessMenu);
 
     S(bool,
       ConfirmRemovePlayerEntry,
